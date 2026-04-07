@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.8)
+cmake_minimum_required(VERSION 3.10)
 project(doorlock_sniper)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -17,10 +17,18 @@ find_package(rosidl_default_generators REQUIRED)
 
 # 查找 GStreamer 1.0
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(GSTREAMER REQUIRED 
-  gstreamer-1.0>=1.4 
+pkg_check_modules(GSTREAMER
+  gstreamer-1.0>=1.4
   gstreamer-app-1.0>=1.4
 )
+
+if(NOT GSTREAMER_FOUND)
+  message(FATAL_ERROR
+    "Missing GStreamer development packages. Install: "
+    "sudo apt install -y libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev "
+    "gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good "
+    "gstreamer1.0-plugins-ugly gstreamer1.0-libav")
+endif()
 
 # 生成消息接口
 rosidl_generate_interfaces(${PROJECT_NAME}

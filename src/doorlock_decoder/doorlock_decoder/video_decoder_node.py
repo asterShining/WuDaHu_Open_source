@@ -84,7 +84,11 @@ class VideoDecoderNode(Node):
     def _reset_decoder(self, *, log: bool = True, reason: str = ''):
         self.codec = av.CodecContext.create('h264', 'r')
         self.codec.thread_type = 'FRAME'
-        self.codec.flags |= av.codec.context.Flags.LOW_DELAY
+        low_delay_flag = getattr(av.codec.context.Flags, 'LOW_DELAY', None)
+        if low_delay_flag is None:
+            low_delay_flag = getattr(av.codec.context.Flags, 'low_delay', None)
+        if low_delay_flag is not None:
+            self.codec.flags |= low_delay_flag
         if log:
             self.get_logger().warn(f'Reset decoder ({reason})')
 

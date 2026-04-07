@@ -1,5 +1,5 @@
 #include "doorlock_sniper/video_encoder_node.hpp"
-#include <cv_bridge/cv_bridge.hpp>
+#include <cv_bridge/cv_bridge.h>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <algorithm>
 #include <cctype>
@@ -233,7 +233,7 @@ void VideoEncoderNode::initialize_gstreamer()
   GstElement *encoder = gst_element_factory_make("x264enc", "encoder");
   GstElement *parser = gst_element_factory_make("h264parse", "parser");
 
-  if (!pipeline_ || !appsrc_ || !appsink_ || !convert || !encoder || !parser) {
+  if (!pipeline_ || !appsrc_ || !appsink_ || !convert || !encoder) {
     RCLCPP_FATAL(this->get_logger(), "GStreamer element creation failed");
     return;
   }
@@ -319,13 +319,6 @@ void VideoEncoderNode::initialize_gstreamer()
       nullptr);
   }
 
-  // 确保下游看到可流式重组的 Annex-B 字节流，并周期重复 SPS/PPS
-  g_object_set(
-    G_OBJECT(parser),
-    "config-interval", -1,
-    "disable-passthrough", TRUE,
-    nullptr);
-
   GstCaps *h264_caps = gst_caps_new_simple(
     "video/x-h264",
     "stream-format", G_TYPE_STRING, "byte-stream",
@@ -341,10 +334,27 @@ void VideoEncoderNode::initialize_gstreamer()
     nullptr);
   gst_caps_unref(h264_caps);
 
-  gst_bin_add_many(GST_BIN(pipeline_), appsrc_, convert, encoder, parser, appsink_, nullptr);
-  if (!gst_element_link_many(appsrc_, convert, encoder, parser, appsink_, nullptr)) {
-    RCLCPP_FATAL(this->get_logger(), "GStreamer pipeline link failed");
-    return;
+  if (parser) {
+    // h264parse is useful but optional; some systems don't ship plugins-bad by default.
+    g_object_set(
+      G_OBJECT(parser),
+      "config-interval", -1,
+      "disable-passthrough", TRUE,
+      nullptr);
+    gst_bin_add_many(GST_BIN(pipeline_), appsrc_, convert, encoder, parser, appsink_, nullptr);
+    if (!gst_element_link_many(appsrc_, convert, encoder, parser, appsink_, nullptr)) {
+      RCLCPP_FATAL(this->get_logger(), "GStreamer pipeline link failed");
+      return;
+    }
+  } else {
+    RCLCPP_WARN(
+      this->get_logger(),
+      "GStreamer element h264parse is unavailable, continue without parser");
+    gst_bin_add_many(GST_BIN(pipeline_), appsrc_, convert, encoder, appsink_, nullptr);
+    if (!gst_element_link_many(appsrc_, convert, encoder, appsink_, nullptr)) {
+      RCLCPP_FATAL(this->get_logger(), "GStreamer pipeline link failed");
+      return;
+    }
   }
 
   GstStateChangeReturn ret = gst_element_set_state(pipeline_, GST_STATE_PLAYING);

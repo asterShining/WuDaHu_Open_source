@@ -12,7 +12,7 @@
 
 - Ubuntu Linux
 - ROS 2 kilted。 其他版本例如Humble可能要改一些QoS之类的API。
-- 海康相机的 MVS SDK。
+- 大恒相机 Galaxy SDK。当前仓库根目录已包含 `Galaxy_camera/`。
 
 ## 安装依赖
 
@@ -34,11 +34,16 @@ sudo apt install -y \
 rosdep install --from-paths src --ignore-src -r -y
 ```
 
-本工程的相机图像采集代码由rm-vision项目修改而来；
-`hik_camera` 依赖以下路径，确保路径里面文件都在就可以。
+本工程的相机图像采集代码由 rm-vision 项目修改而来；
+当前版本改为大恒相机，`daheng_camera` 直接依赖工作区根目录下的 `Galaxy_camera/`。
 
-- 头文件：`/opt/MVS/include`
-- 库文件：`/opt/MVS/lib/64`
+- 头文件：`Galaxy_camera/inc`
+- 库文件：`Galaxy_camera/lib/x86_64`
+
+如果目标机器还没有配置大恒 USB 运行环境，至少需要：
+
+- 安装/复制 udev 规则，例如 `Galaxy_camera/config/99-galaxy-u3v.rules`
+- 确认 `usbfs_memory_mb` 足够大。仓库内脚本 `Galaxy_camera/SetUSBStack.sh` 会设置为 `1000`
 
 ## 编译启动
 先`source`一下ROS的`setup.bash`。然后：

@@ -36,9 +36,9 @@ def generate_launch_description():
         executable='component_container',
         composable_node_descriptions=[
             ComposableNode(
-                package='hik_camera',
-                plugin='hik_camera::HikCameraNode',
-                name='hik_camera',
+                package='daheng_camera',
+                plugin='daheng_camera::DahengCameraNode',
+                name='daheng_camera',
                 parameters=[
                     {'exposure_time': 12000.0},  # 曝光时间(us)
                     {'gain': 10.0}               # 模拟增益
