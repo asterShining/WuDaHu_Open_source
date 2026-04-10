@@ -12,6 +12,7 @@
 #include <atomic>
 #include <vector>
 #include <deque>
+#include <array>
 
 #include "doorlock_sniper/msg/video_packet.hpp"
 
@@ -27,6 +28,14 @@ public:
 private:
   void initialize_gstreamer();
   void shutdown_gstreamer();
+
+  // 裁判系统串口协议发送
+  void init_serial();
+  void send_referee_packet(const uint8_t * data, uint16_t data_len, uint16_t cmd_id);
+  static uint8_t crc8_calc(const uint8_t * buf, size_t len);
+  static uint16_t crc16_calc(const uint8_t * buf, size_t len);
+  int serial_fd_ = -1;
+  uint8_t serial_seq_ = 0;
   
   void image_callback(const sensor_msgs::msg::Image::SharedPtr msg);
   cv::Mat preprocess_image(
@@ -108,6 +117,8 @@ private:
   std::string param_input_topic_;
   std::string param_x264_preset_ = "auto";
   std::string param_debug_dump_dir_ = "sniper_debug_imgs";
+  std::string param_serial_port_ = "/dev/ttyACM0";
+  int param_serial_baud_ = 921600;
 };
 
 } // namespace doorlock_sniper
