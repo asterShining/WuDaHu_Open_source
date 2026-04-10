@@ -1,6 +1,4 @@
 from setuptools import setup
-import os
-from glob import glob
 
 package_name = 'doorlock_decoder'
 
@@ -21,6 +19,7 @@ setup(
     entry_points={
         'console_scripts': [
             'decoder_node = doorlock_decoder.video_decoder_node:main',
+            'custom_byte_block_decoder = doorlock_decoder.custom_byte_block_decoder:main',
         ],
     },
 )

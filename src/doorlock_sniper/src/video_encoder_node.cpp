@@ -255,7 +255,8 @@ void VideoEncoderNode::initialize_gstreamer()
   gst_caps_unref(caps);
 
   const bool low_bitrate_mode = (param_target_bitrate_ <= 80);
-  const int key_int = std::max(8 * param_output_fps_, 30);
+  // 图传链路无重传，关键帧最长限制到约 1 秒，避免掉包后黑屏恢复过慢。
+  const int key_int = std::max(param_output_fps_, 1);
   const int default_speed_preset = low_bitrate_mode ? 9 : 3;  // veryslow / veryfast
   int speed_preset = default_speed_preset;
   std::string preset_lower = param_x264_preset_;
@@ -288,17 +289,17 @@ void VideoEncoderNode::initialize_gstreamer()
       G_OBJECT(encoder),
       "bitrate", param_target_bitrate_,
       "speed-preset", speed_preset,
-      "tune", 0,                  // no tuning, favor efficiency
+      "tune", 0x00000004,         // zerolatency
       "byte-stream", TRUE,
-      "key-int-max", key_int,     // 减少 I 帧开销
-      "bframes", 4,
-      "rc-lookahead", 40,
-      "sync-lookahead", 20,
-      "sliced-threads", FALSE,
-      "ref", 5,
+      "key-int-max", key_int,
+      "bframes", 0,
+      "rc-lookahead", 0,
+      "sync-lookahead", 0,
+      "sliced-threads", TRUE,
+      "ref", 1,
       "aud", TRUE,
       "vbv-buf-capacity", 500,
-      "option-string", "repeat-headers=1:scenecut=0:aq-mode=2:aq-strength=1.2:mbtree=1:qcomp=0.75:subme=8:trellis=2:deblock=1,1:force-cfr=1",
+      "option-string", "repeat-headers=1:scenecut=0:force-cfr=1",
       "pass", 0,
       nullptr);
   } else {

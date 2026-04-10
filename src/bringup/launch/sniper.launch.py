@@ -1,4 +1,7 @@
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import ComposableNodeContainer, Node
 from launch_ros.descriptions import ComposableNode
 from pathlib import Path
@@ -27,6 +30,9 @@ def generate_launch_description():
     target_bitrate_kbps = int(target_bitrate_kbytes * 8.0)  # x264 参数单位是 kbps
     x264_preset = 'veryslow'           # x264 速度预设：slow 会比veryslow更省时延但画质/压缩效率略降
     encode_size = 300
+
+    enable_serial_bridge = LaunchConfiguration('enable_serial_bridge')
+    serial_port = LaunchConfiguration('serial_port')
 
     # 编码端容器（相机 + 编码器，同进程零拷贝）
     encoder_container = ComposableNodeContainer(
@@ -108,7 +114,33 @@ def generate_launch_description():
         emulate_tty=True,
     )
 
+    serial_bridge_node = Node(
+        package='doorlock_sniper',
+        executable='video_serial_bridge_node',
+        name='video_serial_bridge',
+        parameters=[
+            {'topic': '/video_stream'},
+            {'serial_port': serial_port},
+            {'baud_rate': 921600},
+            {'flush_interval_ms': 20},
+            {'reconnect_interval_ms': 1000},
+            {'max_backlog_bytes': 9216},
+        ],
+        output='screen',
+        emulate_tty=True,
+        condition=IfCondition(enable_serial_bridge),
+    )
+
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'enable_serial_bridge',
+            default_value='false',
+            description='Enable ROS VideoPacket -> USB CDC/VCP bridge for gimbal uplink'),
+        DeclareLaunchArgument(
+            'serial_port',
+            default_value='/dev/ttyACM0',
+            description='USB CDC/VCP device used by video_serial_bridge_node'),
         encoder_container,
-        decoder_node
+        decoder_node,
+        serial_bridge_node,
     ])

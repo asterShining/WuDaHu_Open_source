@@ -49,7 +49,12 @@ add_library(video_encoder_node SHARED
   src/video_encoder_node.cpp
 )
 
+add_executable(video_serial_bridge_node
+  src/video_serial_bridge_node.cpp
+)
+
 target_compile_features(video_encoder_node PUBLIC cxx_std_17)
+target_compile_features(video_serial_bridge_node PUBLIC cxx_std_17)
 
 ament_target_dependencies(video_encoder_node
   rclcpp
@@ -58,6 +63,11 @@ ament_target_dependencies(video_encoder_node
   cv_bridge
   std_msgs
   OpenCV
+)
+
+ament_target_dependencies(video_serial_bridge_node
+  rclcpp
+  std_msgs
 )
 
 # 链接 GStreamer 库
@@ -69,15 +79,17 @@ target_link_libraries(video_encoder_node
 # 关键：链接生成的消息类型支持（确保头文件生成顺序）
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} "rosidl_typesupport_cpp")
 target_link_libraries(video_encoder_node ${cpp_typesupport_target})
+target_link_libraries(video_serial_bridge_node ${cpp_typesupport_target})
 
 # 注册组件插件
 rclcpp_components_register_nodes(video_encoder_node "doorlock_sniper::VideoEncoderNode")
 
 # 安装
 install(TARGETS video_encoder_node
+  video_serial_bridge_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
-  RUNTIME DESTINATION bin
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 
 install(DIRECTORY include/
