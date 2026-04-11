@@ -1,7 +1,6 @@
-# ROS 2 / colcon build artifacts
-build/
-install/
-log/
+# Build artifacts
+standalone/build/
+standalone/.cache/
 
 # Python cache
 __pycache__/
@@ -11,7 +10,15 @@ __pycache__/
 # IDE / editor
 .vscode/
 .idea/
+.codex/
 
 # OS files
 .DS_Store
 Thumbs.db
+
+# Galaxy SDK build artifacts
+Galaxy_camera/sample/**/obj/
+Galaxy_camera/sample/**/bin/
+
+# Debug output
+sniper_debug_imgs/

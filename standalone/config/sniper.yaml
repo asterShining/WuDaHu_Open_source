@@ -1,0 +1,46 @@
+camera:
+  exposure_time: 12000.0
+  gain: 10.0
+  fake: false
+
+encoder:
+  crop_size: 800
+  output_size: 300
+  output_fps: 60
+  target_bitrate: 80
+  x264_preset: "veryslow"
+  static_simplify: true
+  motion_threshold: 14
+  motion_erode_px: 2
+  motion_dilate_px: 6
+  motion_trail_frames: 90
+  trail_disable_motion_ratio: 0.30
+  bg_update_alpha: 0.01
+  bg_blur_sigma: 1.8
+  center_clear_size: 150
+  force_monochrome: false
+
+serial:
+  port: "/dev/ttyACM0"
+  baud_rate: 921600
+  flush_interval_ms: 20
+  reconnect_interval_ms: 1000
+  max_backlog_bytes: 9216
+  fake: false
+
+bandwidth:
+  limit_kbytes_per_s: 14.0
+  window_s: 2.0
+  max_tx_delay_s: 1.0
+
+display:
+  enable: true
+
+debug:
+  dump_enable: false
+  dump_every_n_frames: 1
+  dump_dir: "sniper_debug_imgs"
+  dump_save_raw: false
+  dump_save_roi: true
+  dump_save_static: false
+  dump_save_final: true
