@@ -1,12 +1,8 @@
-# 【RM2026】部署模式低带宽落点图传 - 五大湖联合大学
+# 【RM2026】部署模式低带宽落点图传
 
 用于RoboMaster部署模式下英雄机器人观测落点用的低带宽图传。
 
-[演示视频](https://www.bilibili.com/video/BV12aDMBcEob)
 
-[RM社区 - 开源报告](https://bbs.robomaster.com/article/1883295) (如果加载不出来可能是在审核中)
-
-<img width="502" height="323" alt="视频封面" src="https://github.com/user-attachments/assets/a72e1683-be42-44d2-a3ae-7686517728fd" />
 
 ## 架构
 
