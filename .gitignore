@@ -16,5 +16,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
+# Galaxy SDK build artifacts
+Galaxy_camera/sample/**/obj/
+Galaxy_camera/sample/**/bin/
+
 # Debug output
 sniper_debug_imgs/
