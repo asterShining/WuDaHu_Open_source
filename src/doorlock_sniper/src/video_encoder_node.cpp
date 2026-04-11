@@ -17,6 +17,39 @@
 namespace doorlock_sniper
 {
 
+namespace
+{
+
+// 这里把用户参数里的整数波特率统一映射到 termios 常量，作用是让 launch/参数文件里的 baud 真正生效；
+// 原因是之前虽然声明了 serial_baud 参数，但实际始终硬编码 921600，调参和实物配置会发生语义漂移。
+speed_t resolve_termios_baud(int baud)
+{
+  switch (baud) {
+    case 9600:
+      return B9600;
+    case 19200:
+      return B19200;
+    case 38400:
+      return B38400;
+    case 57600:
+      return B57600;
+    case 115200:
+      return B115200;
+    case 230400:
+      return B230400;
+    case 460800:
+      return B460800;
+#ifdef B921600
+    case 921600:
+      return B921600;
+#endif
+    default:
+      return static_cast<speed_t>(0);
+  }
+}
+
+}  // namespace
+
 VideoEncoderNode::VideoEncoderNode(const rclcpp::NodeOptions & options)
 : Node("video_encoder_node", options),
   pipeline_(nullptr),
@@ -393,63 +426,22 @@ void VideoEncoderNode::shutdown_gstreamer()
   }
 }
 
-// ============================================================
-// 裁判系统串口协议实现
-// 帧格式: [0xA5][len_L][len_H][seq][CRC8] [cmd_id_L][cmd_id_H] [data...] [CRC16_L][CRC16_H]
-// ============================================================
-
-// CRC8，多项式 0x31（裁判系统标准）
-uint8_t VideoEncoderNode::crc8_calc(const uint8_t * buf, size_t len)
-{
-  static const uint8_t kCrc8Table[256] = {
-    0x00, 0x5e, 0xbc, 0xe2, 0x61, 0x3f, 0xdd, 0x83, 0xc2, 0x9c, 0x7e, 0x20, 0xa3, 0xfd, 0x1f, 0x41,
-    0x9d, 0xc3, 0x21, 0x7f, 0xfc, 0xa2, 0x40, 0x1e, 0x5f, 0x01, 0xe3, 0xbd, 0x3e, 0x60, 0x82, 0xdc,
-    0x23, 0x7d, 0x9f, 0xc1, 0x42, 0x1c, 0xfe, 0xa0, 0xe1, 0xbf, 0x5d, 0x03, 0x80, 0xde, 0x3c, 0x62,
-    0xbe, 0xe0, 0x02, 0x5c, 0xdf, 0x81, 0x63, 0x3d, 0x7c, 0x22, 0xc0, 0x9e, 0x1d, 0x43, 0xa1, 0xff,
-    0x46, 0x18, 0xfa, 0xa4, 0x27, 0x79, 0x9b, 0xc5, 0x84, 0xda, 0x38, 0x66, 0xe5, 0xbb, 0x59, 0x07,
-    0xdb, 0x85, 0x67, 0x39, 0xba, 0xe4, 0x06, 0x58, 0x19, 0x47, 0xa5, 0xfb, 0x78, 0x26, 0xc4, 0x9a,
-    0x65, 0x3b, 0xd9, 0x87, 0x04, 0x5a, 0xb8, 0xe6, 0xa7, 0xf9, 0x1b, 0x45, 0xc6, 0x98, 0x7a, 0x24,
-    0xf8, 0xa6, 0x44, 0x1a, 0x99, 0xc7, 0x25, 0x7b, 0x3a, 0x64, 0x86, 0xd8, 0x5b, 0x05, 0xe7, 0xb9,
-    0x8c, 0xd2, 0x30, 0x6e, 0xed, 0xb3, 0x51, 0x0f, 0x4e, 0x10, 0xf2, 0xac, 0x2f, 0x71, 0x93, 0xcd,
-    0x11, 0x4f, 0xad, 0xf3, 0x70, 0x2e, 0xcc, 0x92, 0xd3, 0x8d, 0x6f, 0x31, 0xb2, 0xec, 0x0e, 0x50,
-    0xaf, 0xf1, 0x13, 0x4d, 0xce, 0x90, 0x72, 0x2c, 0x6d, 0x33, 0xd1, 0x8f, 0x0c, 0x52, 0xb0, 0xee,
-    0x32, 0x6c, 0x8e, 0xd0, 0x53, 0x0d, 0xef, 0xb1, 0xf0, 0xae, 0x4c, 0x12, 0x91, 0xcf, 0x2d, 0x73,
-    0xca, 0x94, 0x76, 0x28, 0xab, 0xf5, 0x17, 0x49, 0x08, 0x56, 0xb4, 0xea, 0x69, 0x37, 0xd5, 0x8b,
-    0x57, 0x09, 0xeb, 0xb5, 0x36, 0x68, 0x8a, 0xd4, 0x95, 0xcb, 0x29, 0x77, 0xf4, 0xaa, 0x48, 0x16,
-    0xe9, 0xb7, 0x55, 0x0b, 0x88, 0xd6, 0x34, 0x6a, 0x2b, 0x75, 0x97, 0xc9, 0x4a, 0x14, 0xf6, 0xa8,
-    0x74, 0x2a, 0xc8, 0x96, 0x15, 0x4b, 0xa9, 0xf7, 0xb6, 0xe8, 0x0a, 0x54, 0xd7, 0x89, 0x6b, 0x35,
-  };
-  uint8_t crc = 0xff;
-  for (size_t i = 0; i < len; ++i) {
-    crc = kCrc8Table[crc ^ buf[i]];
-  }
-  return crc;
-}
-
-// CRC16-CCITT（多项式 0x8408，裁判系统标准）
-uint16_t VideoEncoderNode::crc16_calc(const uint8_t * buf, size_t len)
-{
-  uint16_t crc = 0xffff;
-  for (size_t i = 0; i < len; ++i) {
-    crc ^= static_cast<uint16_t>(buf[i]);
-    for (int j = 0; j < 8; ++j) {
-      if (crc & 0x0001) {
-        crc = (crc >> 1) ^ 0x8408;
-      } else {
-        crc >>= 1;
-      }
-    }
-  }
-  return crc;
-}
-
 void VideoEncoderNode::init_serial()
 {
-  serial_fd_ = open(param_serial_port_.c_str(), O_WRONLY | O_NOCTTY | O_NONBLOCK);
+  const speed_t baud = resolve_termios_baud(param_serial_baud_);
+  if (baud == static_cast<speed_t>(0)) {
+    RCLCPP_WARN(
+      this->get_logger(),
+      "Unsupported serial_baud=%d for %s, raw serial TX disabled",
+      param_serial_baud_, param_serial_port_.c_str());
+    return;
+  }
+
+  serial_fd_ = open(param_serial_port_.c_str(), O_WRONLY | O_NOCTTY);
   if (serial_fd_ < 0) {
     RCLCPP_WARN(
       this->get_logger(),
-      "Serial port %s open failed: %s — referee packet TX disabled",
+      "Serial port %s open failed: %s — raw video TX disabled",
       param_serial_port_.c_str(), strerror(errno));
     return;
   }
@@ -462,8 +454,8 @@ void VideoEncoderNode::init_serial()
     return;
   }
 
-  // 设置波特率
-  speed_t baud = B921600;
+  // 这里显式写入参数化波特率，作用是让 launch/配置文件可以切串口配置而不是被代码硬编码覆盖；
+  // 原因是当前链路已经从“固定裁判串口”收敛为“原始 H.264 VCP 桥接”，串口侧必须和实际枚举设备保持一致。
   cfsetispeed(&tty, baud);
   cfsetospeed(&tty, baud);
 
@@ -486,46 +478,35 @@ void VideoEncoderNode::init_serial()
 
   RCLCPP_INFO(
     this->get_logger(),
-    "Serial port %s opened at 921600bps for referee packet TX",
-    param_serial_port_.c_str());
+    "Serial port %s opened at %dbps for raw H.264 TX",
+    param_serial_port_.c_str(), param_serial_baud_);
 }
 
-void VideoEncoderNode::send_referee_packet(
-  const uint8_t * data, uint16_t data_len, uint16_t cmd_id)
+void VideoEncoderNode::write_serial_chunk(const uint8_t * data, size_t data_len)
 {
-  if (serial_fd_ < 0) return;
+  if (serial_fd_ < 0 || data == nullptr || data_len == 0u) return;
 
-  // 帧总长 = 5(帧头) + 2(cmd_id) + data_len + 2(CRC16)
-  const size_t frame_len = 5 + 2 + data_len + 2;
-  std::vector<uint8_t> frame(frame_len);
+  size_t written_total = 0u;
+  while (written_total < data_len) {
+    // 这里循环处理短写，作用是确保当前这块原始 H.264 数据完整落到 VCP；
+    // 原因是 USB CDC/tty 在高频小包场景下允许一次 write 只消费部分字节，若不补写会把码流截断成不可恢复的坏流。
+    const ssize_t written = write(serial_fd_, data + written_total, data_len - written_total);
+    if (written > 0) {
+      written_total += static_cast<size_t>(written);
+      continue;
+    }
 
-  // 帧头
-  frame[0] = 0xA5;
-  frame[1] = static_cast<uint8_t>(data_len & 0xff);
-  frame[2] = static_cast<uint8_t>((data_len >> 8) & 0xff);
-  frame[3] = serial_seq_++;
-  frame[4] = crc8_calc(frame.data(), 4);  // 帧头CRC8
+    if (written < 0 && errno == EINTR) {
+      // 这里仅对 EINTR 原地重试，作用是把被信号打断的系统调用恢复成完整写入；
+      // 原因是链路改成原始码流后不能再接受“半个 chunk 就退出”的行为，否则下游云台板只能拿到坏的字节序列。
+      continue;
+    }
 
-  // cmd_id（小端）
-  frame[5] = static_cast<uint8_t>(cmd_id & 0xff);
-  frame[6] = static_cast<uint8_t>((cmd_id >> 8) & 0xff);
-
-  // 数据
-  if (data_len > 0 && data != nullptr) {
-    memcpy(frame.data() + 7, data, data_len);
-  }
-
-  // CRC16 覆盖整包（帧头+cmd_id+data）
-  uint16_t crc16 = crc16_calc(frame.data(), 5 + 2 + data_len);
-  frame[5 + 2 + data_len]     = static_cast<uint8_t>(crc16 & 0xff);
-  frame[5 + 2 + data_len + 1] = static_cast<uint8_t>((crc16 >> 8) & 0xff);
-
-  // 非阻塞写入，失败仅警告不重试（不阻塞视频主路径）
-  ssize_t written = write(serial_fd_, frame.data(), frame_len);
-  if (written < 0 && errno != EAGAIN) {
     RCLCPP_WARN_THROTTLE(
       this->get_logger(), *this->get_clock(), 2000,
-      "Serial write failed: %s", strerror(errno));
+      "Serial raw write failed after %zu/%zu bytes: %s",
+      written_total, data_len, strerror(errno));
+    return;
   }
 }
 
@@ -775,8 +756,9 @@ void VideoEncoderNode::pull_stream_and_packetize()
         memcpy(pkt.data.data(), stream_buffer_.data(), param_packet_size_);
 
         packet_pub_->publish(pkt);
-        // 同步通过串口以裁判系统协议发送给C板（cmd_id=0x0310，图传链路）
-        send_referee_packet(pkt.data.data(), static_cast<uint16_t>(param_packet_size_), 0x0310);
+        // 这里继续沿用 ROS 内部 150B 分块，同时把同一块原始 H.264 字节流写到云台板的 VCP；
+        // 原因是本地调试链路仍依赖 VideoPacket.msg，而官方 0x0310 封包职责已经收口到云台板，PC 侧不能再直接伪造裁判包。
+        write_serial_chunk(pkt.data.data(), static_cast<size_t>(param_packet_size_));
         sent_window_.emplace_back(now_ns, packet_bytes);
         sent_window_bytes_ += packet_bytes;
 

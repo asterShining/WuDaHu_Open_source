@@ -29,13 +29,10 @@ private:
   void initialize_gstreamer();
   void shutdown_gstreamer();
 
-  // 裁判系统串口协议发送
+  // 原始 H.264 字节流串口发送
   void init_serial();
-  void send_referee_packet(const uint8_t * data, uint16_t data_len, uint16_t cmd_id);
-  static uint8_t crc8_calc(const uint8_t * buf, size_t len);
-  static uint16_t crc16_calc(const uint8_t * buf, size_t len);
+  void write_serial_chunk(const uint8_t * data, size_t data_len);
   int serial_fd_ = -1;
-  uint8_t serial_seq_ = 0;
   
   void image_callback(const sensor_msgs::msg::Image::SharedPtr msg);
   cv::Mat preprocess_image(
