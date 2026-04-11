@@ -1,0 +1,141 @@
+#include "config.hpp"
+#include "log.hpp"
+
+#include <yaml-cpp/yaml.h>
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+
+Config Config::load(int argc, char** argv) {
+  Config cfg;
+  std::string config_path;
+
+  // Parse CLI: --config <path> and --set key=value
+  std::vector<std::pair<std::string, std::string>> overrides;
+  for (int i = 1; i < argc; ++i) {
+    if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
+      config_path = argv[++i];
+    } else if (std::strncmp(argv[i], "--set", 5) == 0 && i + 1 < argc) {
+      std::string kv = argv[++i];
+      auto eq = kv.find('=');
+      if (eq != std::string::npos) {
+        overrides.emplace_back(kv.substr(0, eq), kv.substr(eq + 1));
+      }
+    }
+  }
+
+  // Load YAML if provided
+  if (!config_path.empty()) {
+    try {
+      YAML::Node root = YAML::LoadFile(config_path);
+
+      if (auto n = root["camera"]) {
+        if (n["exposure_time"]) cfg.camera.exposure_time = n["exposure_time"].as<double>();
+        if (n["gain"]) cfg.camera.gain = n["gain"].as<double>();
+        if (n["fake"]) cfg.camera.fake = n["fake"].as<bool>();
+      }
+
+      if (auto n = root["encoder"]) {
+        if (n["crop_size"]) cfg.encoder.crop_size = n["crop_size"].as<int>();
+        if (n["output_size"]) cfg.encoder.output_size = n["output_size"].as<int>();
+        if (n["output_fps"]) cfg.encoder.output_fps = n["output_fps"].as<int>();
+        if (n["target_bitrate"]) cfg.encoder.target_bitrate = n["target_bitrate"].as<int>();
+        if (n["x264_preset"]) cfg.encoder.x264_preset = n["x264_preset"].as<std::string>();
+        if (n["static_simplify"]) cfg.encoder.static_simplify = n["static_simplify"].as<bool>();
+        if (n["motion_threshold"]) cfg.encoder.motion_threshold = n["motion_threshold"].as<int>();
+        if (n["motion_erode_px"]) cfg.encoder.motion_erode_px = n["motion_erode_px"].as<int>();
+        if (n["motion_dilate_px"]) cfg.encoder.motion_dilate_px = n["motion_dilate_px"].as<int>();
+        if (n["motion_trail_frames"]) cfg.encoder.motion_trail_frames = n["motion_trail_frames"].as<int>();
+        if (n["trail_disable_motion_ratio"]) cfg.encoder.trail_disable_motion_ratio = n["trail_disable_motion_ratio"].as<double>();
+        if (n["bg_update_alpha"]) cfg.encoder.bg_update_alpha = n["bg_update_alpha"].as<double>();
+        if (n["bg_blur_sigma"]) cfg.encoder.bg_blur_sigma = n["bg_blur_sigma"].as<double>();
+        if (n["center_clear_size"]) cfg.encoder.center_clear_size = n["center_clear_size"].as<int>();
+        if (n["force_monochrome"]) cfg.encoder.force_monochrome = n["force_monochrome"].as<bool>();
+      }
+
+      if (auto n = root["serial"]) {
+        if (n["port"]) cfg.serial.port = n["port"].as<std::string>();
+        if (n["baud_rate"]) cfg.serial.baud_rate = n["baud_rate"].as<int>();
+        if (n["flush_interval_ms"]) cfg.serial.flush_interval_ms = n["flush_interval_ms"].as<int>();
+        if (n["reconnect_interval_ms"]) cfg.serial.reconnect_interval_ms = n["reconnect_interval_ms"].as<int>();
+        if (n["max_backlog_bytes"]) cfg.serial.max_backlog_bytes = n["max_backlog_bytes"].as<size_t>();
+        if (n["fake"]) cfg.serial.fake = n["fake"].as<bool>();
+      }
+
+      if (auto n = root["bandwidth"]) {
+        if (n["limit_kbytes_per_s"]) cfg.bandwidth.limit_kbytes_per_s = n["limit_kbytes_per_s"].as<double>();
+        if (n["window_s"]) cfg.bandwidth.window_s = n["window_s"].as<double>();
+        if (n["max_tx_delay_s"]) cfg.bandwidth.max_tx_delay_s = n["max_tx_delay_s"].as<double>();
+      }
+
+      if (auto n = root["display"]) {
+        if (n["enable"]) cfg.display.enable = n["enable"].as<bool>();
+      }
+
+      if (auto n = root["debug"]) {
+        if (n["dump_enable"]) cfg.debug.dump_enable = n["dump_enable"].as<bool>();
+        if (n["dump_every_n_frames"]) cfg.debug.dump_every_n_frames = n["dump_every_n_frames"].as<int>();
+        if (n["dump_dir"]) cfg.debug.dump_dir = n["dump_dir"].as<std::string>();
+        if (n["dump_save_raw"]) cfg.debug.dump_save_raw = n["dump_save_raw"].as<bool>();
+        if (n["dump_save_roi"]) cfg.debug.dump_save_roi = n["dump_save_roi"].as<bool>();
+        if (n["dump_save_static"]) cfg.debug.dump_save_static = n["dump_save_static"].as<bool>();
+        if (n["dump_save_final"]) cfg.debug.dump_save_final = n["dump_save_final"].as<bool>();
+      }
+
+      LOG_INFO("Loaded config from %s", config_path.c_str());
+    } catch (const std::exception& ex) {
+      LOG_ERROR("Failed to load config %s: %s", config_path.c_str(), ex.what());
+    }
+  }
+
+  // Apply --set overrides
+  for (auto& [key, val] : overrides) {
+    if (key == "camera.exposure_time") cfg.camera.exposure_time = std::stod(val);
+    else if (key == "camera.gain") cfg.camera.gain = std::stod(val);
+    else if (key == "camera.fake") cfg.camera.fake = (val == "true" || val == "1");
+    else if (key == "encoder.crop_size") cfg.encoder.crop_size = std::stoi(val);
+    else if (key == "encoder.output_size") cfg.encoder.output_size = std::stoi(val);
+    else if (key == "encoder.output_fps") cfg.encoder.output_fps = std::stoi(val);
+    else if (key == "encoder.target_bitrate") cfg.encoder.target_bitrate = std::stoi(val);
+    else if (key == "encoder.x264_preset") cfg.encoder.x264_preset = val;
+    else if (key == "encoder.static_simplify") cfg.encoder.static_simplify = (val == "true" || val == "1");
+    else if (key == "encoder.force_monochrome") cfg.encoder.force_monochrome = (val == "true" || val == "1");
+    else if (key == "serial.port") cfg.serial.port = val;
+    else if (key == "serial.baud_rate") cfg.serial.baud_rate = std::stoi(val);
+    else if (key == "serial.fake") cfg.serial.fake = (val == "true" || val == "1");
+    else if (key == "bandwidth.limit_kbytes_per_s") cfg.bandwidth.limit_kbytes_per_s = std::stod(val);
+    else if (key == "display.enable") cfg.display.enable = (val == "true" || val == "1");
+    else LOG_WARN("Unknown override key: %s", key.c_str());
+  }
+
+  cfg.validate();
+  return cfg;
+}
+
+void Config::validate() {
+  auto clamp = [](auto& v, auto lo, auto hi, const char* name) {
+    if (v < lo) { LOG_WARN("%s=%d too low, clamped to %d", name, (int)v, (int)lo); v = lo; }
+    if (v > hi) { LOG_WARN("%s=%d too high, clamped to %d", name, (int)v, (int)hi); v = hi; }
+  };
+
+  clamp(encoder.output_fps, 1, 60, "output_fps");
+  clamp(encoder.motion_trail_frames, 0, 15, "motion_trail_frames");
+  clamp(encoder.motion_erode_px, 0, 20, "motion_erode_px");
+  clamp(encoder.motion_dilate_px, 0, 20, "motion_dilate_px");
+
+  if (encoder.trail_disable_motion_ratio < 0.0) encoder.trail_disable_motion_ratio = 0.0;
+  if (encoder.trail_disable_motion_ratio > 1.0) encoder.trail_disable_motion_ratio = 1.0;
+  if (bandwidth.limit_kbytes_per_s < 1.0) {
+    LOG_WARN("bandwidth.limit_kbytes_per_s=%.2f too low, clamped to 1.0", bandwidth.limit_kbytes_per_s);
+    bandwidth.limit_kbytes_per_s = 1.0;
+  }
+  if (bandwidth.window_s < 0.2) bandwidth.window_s = 0.2;
+  if (bandwidth.max_tx_delay_s < 0.05) bandwidth.max_tx_delay_s = 0.05;
+  if (serial.flush_interval_ms < 20) {
+    LOG_WARN("flush_interval_ms=%d too low, clamped to 20", serial.flush_interval_ms);
+    serial.flush_interval_ms = 20;
+  }
+  if (serial.reconnect_interval_ms < 100) serial.reconnect_interval_ms = 100;
+  if (debug.dump_every_n_frames < 1) debug.dump_every_n_frames = 1;
+}
