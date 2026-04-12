@@ -484,7 +484,16 @@ void VideoEncoderNode::init_serial()
 
 void VideoEncoderNode::write_serial_chunk(const uint8_t * data, size_t data_len)
 {
-  if (serial_fd_ < 0 || data == nullptr || data_len == 0u) return;
+  if (data == nullptr || data_len == 0u) {
+    return;
+  }
+
+  if (serial_fd_ < 0) {
+    // 这里把“上位机当前没有拿到 C 板对应串口设备”单独记账，作用是让周期日志能够明确区分“没有待发数据”和“根本没连上设备”；
+    // 原因是联调时最常见的问题就是设备节点没枚举出来，如果只看成功计数为零，很难判断断点到底在上位机内部还是 USB 物理连接。
+    serial_tx_not_open_count_++;
+    return;
+  }
 
   size_t written_total = 0u;
   while (written_total < data_len) {
@@ -506,8 +515,16 @@ void VideoEncoderNode::write_serial_chunk(const uint8_t * data, size_t data_len)
       this->get_logger(), *this->get_clock(), 2000,
       "Serial raw write failed after %zu/%zu bytes: %s",
       written_total, data_len, strerror(errno));
+    serial_tx_fail_count_++;
     return;
   }
+
+  // 这里仅在整块数据完整写入后再累计成功统计，作用是确保“发送成功”这个结论严格对应到 C 板串口真正收到了一整个 chunk；
+  // 原因是这条链路承载的是连续 H.264 字节流，哪怕少写一个字节，下游也会把后续所有数据都看成错位坏流。
+  serial_tx_bytes_total_ += data_len;
+  serial_tx_chunk_count_++;
+  serial_tx_last_chunk_bytes_ = static_cast<uint32_t>(data_len);
+  last_serial_tx_success_ns_ = this->now().nanoseconds();
 }
 
 cv::Mat VideoEncoderNode::preprocess_image(
@@ -716,6 +733,7 @@ void VideoEncoderNode::pull_stream_and_packetize()
     param_bandwidth_limit_kbytes_ * 1000.0 * param_bandwidth_window_s_);
   const size_t max_backlog_bytes = static_cast<size_t>(
     param_bandwidth_limit_kbytes_ * 1000.0 * param_max_tx_delay_s_);
+  const int64_t telemetry_ns = this->now().nanoseconds();
 
   while (true) {
     GstSample *sample = gst_app_sink_try_pull_sample(GST_APP_SINK(appsink_), 0);
@@ -799,21 +817,85 @@ void VideoEncoderNode::pull_stream_and_packetize()
         }
       }
 
-      const int64_t telemetry_ns = this->now().nanoseconds();
-      if (telemetry_ns - last_telemetry_ns_ > 1000000000LL) {
-        const double window_kbytes = static_cast<double>(sent_window_bytes_) / 1000.0;
-        const double avg_kbytes_per_s = window_kbytes / param_bandwidth_window_s_;
-        RCLCPP_INFO(
-          this->get_logger(),
-          "TX stats: window=%.2f/%.2fkB avg=%.2fkB/s backlog=%zuB dropped=%luB",
-          window_kbytes, static_cast<double>(window_limit_bytes) / 1000.0,
-          avg_kbytes_per_s, stream_buffer_.size(), dropped_bytes_);
-        last_telemetry_ns_ = telemetry_ns;
-      }
-
       gst_buffer_unmap(buffer, &map);
     }
     gst_sample_unref(sample);
+  }
+
+  if (telemetry_ns - last_telemetry_ns_ > 1000000000LL) {
+    const double window_kbytes = static_cast<double>(sent_window_bytes_) / 1000.0;
+    const double avg_kbytes_per_s = window_kbytes / param_bandwidth_window_s_;
+    const uint64_t serial_tx_chunk_delta =
+      serial_tx_chunk_count_ - last_logged_serial_tx_chunk_count_;
+    const uint32_t serial_tx_fail_delta =
+      serial_tx_fail_count_ - last_logged_serial_tx_fail_count_;
+    const uint32_t serial_tx_not_open_delta =
+      serial_tx_not_open_count_ - last_logged_serial_tx_not_open_count_;
+    int64_t serial_silence_ms = -1;
+
+    if (last_serial_tx_success_ns_ > 0) {
+      serial_silence_ms = (telemetry_ns - last_serial_tx_success_ns_) / 1000000LL;
+    }
+
+    last_logged_serial_tx_chunk_count_ = serial_tx_chunk_count_;
+    last_logged_serial_tx_fail_count_ = serial_tx_fail_count_;
+    last_logged_serial_tx_not_open_count_ = serial_tx_not_open_count_;
+    last_telemetry_ns_ = telemetry_ns;
+
+    if (serial_fd_ < 0) {
+      // 这里把“当前周期上位机根本没有打开到 C 板的串口设备”打成告警，作用是让联调时第一时间确认问题停在 PC 端设备枚举层；
+      // 原因是这种情况下继续盯图像编码和分包统计没有意义，必须先把 ttyACM 设备接通。
+      RCLCPP_WARN(
+        this->get_logger(),
+        "PC->C 串口未接通: port=%s ros_pkt_total=%lu serial_ok_total=%lu not_open_delta=%u backlog=%zuB window=%.2f/%.2fkB avg=%.2fkB/s dropped=%luB",
+        param_serial_port_.c_str(),
+        static_cast<unsigned long>(packet_sequence_id_),
+        static_cast<unsigned long>(serial_tx_chunk_count_),
+        serial_tx_not_open_delta,
+        stream_buffer_.size(),
+        window_kbytes,
+        static_cast<double>(window_limit_bytes) / 1000.0,
+        avg_kbytes_per_s,
+        static_cast<unsigned long>(dropped_bytes_));
+      return;
+    }
+
+    if (serial_tx_chunk_delta == 0u) {
+      // 这里把“本周期没有新的成功串口发送”单独打印，作用是区分“设备已经打开但没有数据送出”与“设备没打开”；
+      // 原因是这两种状态的排障方向不同，前者要继续看编码输出和写串口失败，后者则先看物理连接和设备节点。
+      RCLCPP_WARN(
+        this->get_logger(),
+        "PC->C 本周期未成功发送: port=%s ros_pkt_total=%lu serial_ok_total=%lu fail_delta=%u not_open_delta=%u backlog=%zuB last_ok_ago=%lldms last_chunk=%uB window=%.2f/%.2fkB avg=%.2fkB/s",
+        param_serial_port_.c_str(),
+        static_cast<unsigned long>(packet_sequence_id_),
+        static_cast<unsigned long>(serial_tx_chunk_count_),
+        serial_tx_fail_delta,
+        serial_tx_not_open_delta,
+        stream_buffer_.size(),
+        static_cast<long long>(serial_silence_ms),
+        serial_tx_last_chunk_bytes_,
+        window_kbytes,
+        static_cast<double>(window_limit_bytes) / 1000.0,
+        avg_kbytes_per_s);
+      return;
+    }
+
+    // 这里把“本周期已有新的成功串口发送”作为正常通信态打印，作用是让上位机日志能直接给出‘确实已经往 C 板持续送数据’的证据；
+    // 原因是用户当前就是要确认两边是否接通，因此正常态必须显式打印，而不能只在故障时才出日志。
+    RCLCPP_INFO(
+      this->get_logger(),
+      "PC->C 通信正常: port=%s serial_ok_delta=%lu serial_ok_total=%lu serial_bytes_total=%lu last_chunk=%uB fail_delta=%u backlog=%zuB window=%.2f/%.2fkB avg=%.2fkB/s dropped=%luB",
+      param_serial_port_.c_str(),
+      static_cast<unsigned long>(serial_tx_chunk_delta),
+      static_cast<unsigned long>(serial_tx_chunk_count_),
+      static_cast<unsigned long>(serial_tx_bytes_total_),
+      serial_tx_last_chunk_bytes_,
+      serial_tx_fail_delta,
+      stream_buffer_.size(),
+      window_kbytes,
+      static_cast<double>(window_limit_bytes) / 1000.0,
+      avg_kbytes_per_s,
+      static_cast<unsigned long>(dropped_bytes_));
   }
 }
 

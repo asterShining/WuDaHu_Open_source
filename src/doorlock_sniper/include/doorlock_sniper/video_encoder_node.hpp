@@ -75,6 +75,15 @@ private:
   size_t sent_window_bytes_ = 0;
   uint64_t dropped_bytes_ = 0;
   uint32_t dropped_events_ = 0;
+  uint64_t serial_tx_bytes_total_ = 0;      // 记录成功写到 C 板串口的总字节数，用于确认码流是否真的出主机
+  uint64_t serial_tx_chunk_count_ = 0;      // 记录成功写到 C 板串口的 chunk 数，用于确认“发送成功”而不是只在本地组包
+  uint32_t serial_tx_fail_count_ = 0;       // 记录写串口失败次数，用于区分“没数据”与“有数据但串口发不出去”
+  uint32_t serial_tx_not_open_count_ = 0;   // 记录串口未打开时被迫放弃发送的次数，用于快速确认设备文件是否真的接通
+  uint32_t serial_tx_last_chunk_bytes_ = 0; // 记录最近一次成功发送的 chunk 大小，便于核对当前分片长度
+  uint64_t last_logged_serial_tx_chunk_count_ = 0; // 记录上一次统计日志时的成功发送 chunk 总数，便于打印本周期是否有新发送
+  uint32_t last_logged_serial_tx_fail_count_ = 0;  // 记录上一次统计日志时的失败总数，便于观察当前周期是否新增失败
+  uint32_t last_logged_serial_tx_not_open_count_ = 0; // 记录上一次统计日志时的“串口未打开”总数，便于判断是否一直没接上设备
+  int64_t last_serial_tx_success_ns_ = 0;   // 记录最近一次成功写串口的时间，便于判断链路是“刚断”还是“从未接通”
   int64_t last_telemetry_ns_ = 0;
   std::mutex buffer_mutex_;
 
