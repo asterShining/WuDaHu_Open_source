@@ -84,6 +84,7 @@ private:
   uint32_t last_logged_serial_tx_fail_count_ = 0;  // 记录上一次统计日志时的失败总数，便于观察当前周期是否新增失败
   uint32_t last_logged_serial_tx_not_open_count_ = 0; // 记录上一次统计日志时的“串口未打开”总数，便于判断是否一直没接上设备
   int64_t last_serial_tx_success_ns_ = 0;   // 记录最近一次成功写串口的时间，便于判断链路是“刚断”还是“从未接通”
+  int64_t last_serial_open_attempt_ns_ = 0; // 记录最近一次尝试打开串口的时间，便于缺设备时限频重连
   int64_t last_telemetry_ns_ = 0;
   std::mutex buffer_mutex_;
 

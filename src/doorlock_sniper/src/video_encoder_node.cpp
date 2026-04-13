@@ -428,6 +428,8 @@ void VideoEncoderNode::shutdown_gstreamer()
 
 void VideoEncoderNode::init_serial()
 {
+  last_serial_open_attempt_ns_ = this->now().nanoseconds();
+
   const speed_t baud = resolve_termios_baud(param_serial_baud_);
   if (baud == static_cast<speed_t>(0)) {
     RCLCPP_WARN(
@@ -484,15 +486,26 @@ void VideoEncoderNode::init_serial()
 
 void VideoEncoderNode::write_serial_chunk(const uint8_t * data, size_t data_len)
 {
+  const int64_t now_ns = this->now().nanoseconds();
+
   if (data == nullptr || data_len == 0u) {
     return;
   }
 
   if (serial_fd_ < 0) {
-    // 这里把“上位机当前没有拿到 C 板对应串口设备”单独记账，作用是让周期日志能够明确区分“没有待发数据”和“根本没连上设备”；
-    // 原因是联调时最常见的问题就是设备节点没枚举出来，如果只看成功计数为零，很难判断断点到底在上位机内部还是 USB 物理连接。
-    serial_tx_not_open_count_++;
-    return;
+    if ((last_serial_open_attempt_ns_ == 0) ||
+        ((now_ns - last_serial_open_attempt_ns_) >= 1000000000LL)) {
+      // 这里在串口当前未连接时按秒重试打开设备，作用是让“先启动节点、后插上 C 板”的联调流程不再需要重启上位机进程；
+      // 原因是 USB CDC 的枚举时机受设备上电、线材和系统识别影响，若只在构造函数里尝试一次，后续即便设备出现也永远不会恢复。
+      init_serial();
+    }
+
+    if (serial_fd_ < 0) {
+      // 这里把“上位机当前没有拿到 C 板对应串口设备”单独记账，作用是让周期日志能够明确区分“没有待发数据”和“根本没连上设备”；
+      // 原因是联调时最常见的问题就是设备节点没枚举出来，如果只看成功计数为零，很难判断断点到底在上位机内部还是 USB 物理连接。
+      serial_tx_not_open_count_++;
+      return;
+    }
   }
 
   size_t written_total = 0u;
@@ -516,6 +529,14 @@ void VideoEncoderNode::write_serial_chunk(const uint8_t * data, size_t data_len)
       "Serial raw write failed after %zu/%zu bytes: %s",
       written_total, data_len, strerror(errno));
     serial_tx_fail_count_++;
+
+    if (serial_fd_ >= 0) {
+      // 这里在运行中出现写失败后主动关闭句柄，作用是把“旧句柄残废但仍非负”的状态收敛回统一的未连接态；
+      // 原因是 USB 线松动或设备重枚举后，继续持有旧 fd 只会反复报错，不利于后续自动重连。
+      close(serial_fd_);
+      serial_fd_ = -1;
+    }
+
     return;
   }
 
@@ -524,7 +545,7 @@ void VideoEncoderNode::write_serial_chunk(const uint8_t * data, size_t data_len)
   serial_tx_bytes_total_ += data_len;
   serial_tx_chunk_count_++;
   serial_tx_last_chunk_bytes_ = static_cast<uint32_t>(data_len);
-  last_serial_tx_success_ns_ = this->now().nanoseconds();
+  last_serial_tx_success_ns_ = now_ns;
 }
 
 cv::Mat VideoEncoderNode::preprocess_image(
