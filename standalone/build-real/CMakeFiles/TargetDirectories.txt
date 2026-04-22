@@ -1,0 +1,3 @@
+/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real/CMakeFiles/doorlock_sniper.dir
+/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real/CMakeFiles/edit_cache.dir
+/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real/CMakeFiles/rebuild_cache.dir

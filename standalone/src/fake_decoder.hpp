@@ -18,8 +18,9 @@
 // Used in fake serial mode to verify the full encode->decode pipeline.
 class FakeDecoder {
  public:
-  FakeDecoder(SerialPort& serial, DisplayExchange& display_out, std::atomic<bool>& running)
-      : serial_(serial), display_out_(display_out), running_(running) {}
+  FakeDecoder(const Config& cfg, SerialPort& serial, DisplayExchange& display_out,
+              std::atomic<bool>& running)
+      : cfg_(cfg), serial_(serial), display_out_(display_out), running_(running) {}
 
   ~FakeDecoder() {
     if (pipeline_) {
@@ -29,7 +30,8 @@ class FakeDecoder {
   }
 
   void run() {
-    LOG_INFO("Fake decoder started (loopback decode)");
+    LOG_INFO("Fake decoder started (loopback decode, transport=%s)",
+             cfg_.serial.transport_mode.c_str());
 
     // Ensure GStreamer is initialized (Pipeline may not have started yet)
     gst_init(nullptr, nullptr);
@@ -89,47 +91,52 @@ class FakeDecoder {
     uint32_t last_seq = 0;
     bool have_seq = false;
     uint64_t decoded_frames = 0;
+    uint64_t rx_chunks = 0;
 
     while (running_.load(std::memory_order_acquire)) {
       std::vector<uint8_t> chunk_data;
       if (!serial_.read_chunk(chunk_data, 50)) continue;
 
-      if (chunk_data.size() != protocol::kChunkBytes) continue;
+      rx_chunks++;
 
-      // Verify magic
-      if (chunk_data[0] != protocol::kMagic0 || chunk_data[1] != protocol::kMagic1) continue;
+      uint8_t* payload_ptr = chunk_data.data();
+      size_t payload_len = chunk_data.size();
+      bool need_reset = false;
 
-      // Verify CRC
-      uint16_t crc_expected = chunk_data[298] | (chunk_data[299] << 8);
-      uint16_t crc_actual = crc16_ccitt(chunk_data.data(), 298);
-      if (crc_expected != crc_actual) continue;
+      if (cfg_.serial.transport_mode == "legacy_chunk_v1") {
+        if (chunk_data.size() != protocol::kChunkBytes) continue;
 
-      uint8_t flags = chunk_data[3];
-      uint32_t seq = chunk_data[4] | (chunk_data[5] << 8) |
-                     (chunk_data[6] << 16) | (chunk_data[7] << 24);
-      uint16_t payload_len = chunk_data[8] | (chunk_data[9] << 8);
+        if (chunk_data[0] != protocol::kMagic0 || chunk_data[1] != protocol::kMagic1) continue;
 
-      if (payload_len > protocol::kChunkPayloadBytes) continue;
+        uint16_t crc_expected = chunk_data[298] | (chunk_data[299] << 8);
+        uint16_t crc_actual = crc16_ccitt(chunk_data.data(), 298);
+        if (crc_expected != crc_actual) continue;
 
-      // Gap / reset detection
-      bool need_reset = (flags & protocol::kFlagStreamReset) != 0;
-      if (have_seq && seq != last_seq + 1) need_reset = true;
-      last_seq = seq;
-      have_seq = true;
+        uint8_t flags = chunk_data[3];
+        uint32_t seq = chunk_data[4] | (chunk_data[5] << 8) |
+                       (chunk_data[6] << 16) | (chunk_data[7] << 24);
+        payload_len = static_cast<size_t>(chunk_data[8] | (chunk_data[9] << 8));
+        if (payload_len > protocol::kChunkPayloadBytes) continue;
+
+        need_reset = (flags & protocol::kFlagStreamReset) != 0;
+        if (have_seq && seq != last_seq + 1) need_reset = true;
+        last_seq = seq;
+        have_seq = true;
+        payload_ptr = chunk_data.data() + protocol::kHeaderBytes;
+      }
 
       if (need_reset) {
-        // Flush and restart the decoder pipeline
         gst_element_set_state(pipeline_, GST_STATE_READY);
         gst_element_set_state(pipeline_, GST_STATE_PLAYING);
       }
 
-      if (payload_len == 0) continue;
+      if (payload_len == 0u) continue;
 
       // Push H.264 data to decoder
       GstBuffer* buffer = gst_buffer_new_allocate(nullptr, payload_len, nullptr);
       GstMapInfo map;
       if (gst_buffer_map(buffer, &map, GST_MAP_WRITE)) {
-        memcpy(map.data, chunk_data.data() + protocol::kHeaderBytes, payload_len);
+        memcpy(map.data, payload_ptr, payload_len);
         gst_buffer_unmap(buffer, &map);
 
         GstFlowReturn ret;
@@ -170,15 +177,19 @@ class FakeDecoder {
       }
 
       if (decoded_frames > 0 && decoded_frames % 120 == 0) {
-        LOG_INFO("Fake decoder: %lu frames decoded", static_cast<unsigned long>(decoded_frames));
+        LOG_INFO("Fake decoder: %lu frames decoded, rx_chunks=%lu",
+                 static_cast<unsigned long>(decoded_frames),
+                 static_cast<unsigned long>(rx_chunks));
       }
     }
 
-    LOG_INFO("Fake decoder stopped, %lu frames decoded",
-             static_cast<unsigned long>(decoded_frames));
+    LOG_INFO("Fake decoder stopped, %lu frames decoded, rx_chunks=%lu",
+             static_cast<unsigned long>(decoded_frames),
+             static_cast<unsigned long>(rx_chunks));
   }
 
  private:
+  const Config& cfg_;
   SerialPort& serial_;
   DisplayExchange& display_out_;
   std::atomic<bool>& running_;

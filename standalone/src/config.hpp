@@ -4,26 +4,29 @@
 
 struct Config {
   struct Camera {
-    double exposure_time = 12000.0;
+    double exposure_time = 15000.0;
     double gain = 10.0;
+    double gamma = 1.25;
+    int saturation = 36;
+    double contrast = 0.90;
     bool fake = false;
   } camera;
 
   struct Encoder {
     int crop_size = 800;
-    int output_size = 400;
-    int output_fps = 60;
-    int target_bitrate = 40;
-    std::string x264_preset = "auto";
+    int output_size = 160;
+    int output_fps = 14;
+    int target_bitrate = 84;
+    std::string x264_preset = "veryslow";
     bool static_simplify = true;
-    int motion_threshold = 14;
-    int motion_erode_px = 1;
+    int motion_threshold = 20;
+    int motion_erode_px = 2;
     int motion_dilate_px = 2;
     int motion_trail_frames = 3;
-    double trail_disable_motion_ratio = 0.30;
-    double bg_update_alpha = 0.01;
-    double bg_blur_sigma = 1.2;
-    int center_clear_size = 100;
+    double trail_disable_motion_ratio = 0.18;
+    double bg_update_alpha = 0.006;
+    double bg_blur_sigma = 2.4;
+    int center_clear_size = 160;
     bool force_monochrome = false;
   } encoder;
 
@@ -34,10 +37,11 @@ struct Config {
     int reconnect_interval_ms = 1000;
     size_t max_backlog_bytes = 9216;
     bool fake = false;
+    std::string transport_mode = "raw_h264";
   } serial;
 
   struct Bandwidth {
-    double limit_kbytes_per_s = 7.0;
+    double limit_kbytes_per_s = 14.0;
     double window_s = 2.0;
     double max_tx_delay_s = 1.0;
   } bandwidth;

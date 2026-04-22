@@ -1,0 +1,38 @@
+[
+{
+  "directory": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real",
+  "command": "/usr/bin/c++  -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src -I/usr/include/gstreamer-1.0 -I/usr/include/glib-2.0 -I/usr/lib/x86_64-linux-gnu/glib-2.0/include -I/usr/include/sysprof-6 -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/../Galaxy_camera/inc -isystem /usr/include/opencv4 -std=gnu++17 -Wall -Wextra -O2 -o CMakeFiles/doorlock_sniper.dir/src/main.cpp.o -c /home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/main.cpp",
+  "file": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/main.cpp",
+  "output": "CMakeFiles/doorlock_sniper.dir/src/main.cpp.o"
+},
+{
+  "directory": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real",
+  "command": "/usr/bin/c++  -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src -I/usr/include/gstreamer-1.0 -I/usr/include/glib-2.0 -I/usr/lib/x86_64-linux-gnu/glib-2.0/include -I/usr/include/sysprof-6 -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/../Galaxy_camera/inc -isystem /usr/include/opencv4 -std=gnu++17 -Wall -Wextra -O2 -o CMakeFiles/doorlock_sniper.dir/src/camera.cpp.o -c /home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/camera.cpp",
+  "file": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/camera.cpp",
+  "output": "CMakeFiles/doorlock_sniper.dir/src/camera.cpp.o"
+},
+{
+  "directory": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real",
+  "command": "/usr/bin/c++  -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src -I/usr/include/gstreamer-1.0 -I/usr/include/glib-2.0 -I/usr/lib/x86_64-linux-gnu/glib-2.0/include -I/usr/include/sysprof-6 -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/../Galaxy_camera/inc -isystem /usr/include/opencv4 -std=gnu++17 -Wall -Wextra -O2 -o CMakeFiles/doorlock_sniper.dir/src/pipeline.cpp.o -c /home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/pipeline.cpp",
+  "file": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/pipeline.cpp",
+  "output": "CMakeFiles/doorlock_sniper.dir/src/pipeline.cpp.o"
+},
+{
+  "directory": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real",
+  "command": "/usr/bin/c++  -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src -I/usr/include/gstreamer-1.0 -I/usr/include/glib-2.0 -I/usr/lib/x86_64-linux-gnu/glib-2.0/include -I/usr/include/sysprof-6 -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/../Galaxy_camera/inc -isystem /usr/include/opencv4 -std=gnu++17 -Wall -Wextra -O2 -o CMakeFiles/doorlock_sniper.dir/src/serial.cpp.o -c /home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/serial.cpp",
+  "file": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/serial.cpp",
+  "output": "CMakeFiles/doorlock_sniper.dir/src/serial.cpp.o"
+},
+{
+  "directory": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real",
+  "command": "/usr/bin/c++  -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src -I/usr/include/gstreamer-1.0 -I/usr/include/glib-2.0 -I/usr/lib/x86_64-linux-gnu/glib-2.0/include -I/usr/include/sysprof-6 -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/../Galaxy_camera/inc -isystem /usr/include/opencv4 -std=gnu++17 -Wall -Wextra -O2 -o CMakeFiles/doorlock_sniper.dir/src/display.cpp.o -c /home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/display.cpp",
+  "file": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/display.cpp",
+  "output": "CMakeFiles/doorlock_sniper.dir/src/display.cpp.o"
+},
+{
+  "directory": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real",
+  "command": "/usr/bin/c++  -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src -I/usr/include/gstreamer-1.0 -I/usr/include/glib-2.0 -I/usr/lib/x86_64-linux-gnu/glib-2.0/include -I/usr/include/sysprof-6 -I/home/aster/robomaster/Pacific_doorlock_sniper/standalone/../Galaxy_camera/inc -isystem /usr/include/opencv4 -std=gnu++17 -Wall -Wextra -O2 -o CMakeFiles/doorlock_sniper.dir/src/config.cpp.o -c /home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/config.cpp",
+  "file": "/home/aster/robomaster/Pacific_doorlock_sniper/standalone/src/config.cpp",
+  "output": "CMakeFiles/doorlock_sniper.dir/src/config.cpp.o"
+}
+]

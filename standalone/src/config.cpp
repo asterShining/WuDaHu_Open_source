@@ -4,6 +4,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <string>
 
@@ -33,6 +34,9 @@ Config Config::load(int argc, char** argv) {
       if (auto n = root["camera"]) {
         if (n["exposure_time"]) cfg.camera.exposure_time = n["exposure_time"].as<double>();
         if (n["gain"]) cfg.camera.gain = n["gain"].as<double>();
+        if (n["gamma"]) cfg.camera.gamma = n["gamma"].as<double>();
+        if (n["saturation"]) cfg.camera.saturation = n["saturation"].as<int>();
+        if (n["contrast"]) cfg.camera.contrast = n["contrast"].as<double>();
         if (n["fake"]) cfg.camera.fake = n["fake"].as<bool>();
       }
 
@@ -61,6 +65,7 @@ Config Config::load(int argc, char** argv) {
         if (n["reconnect_interval_ms"]) cfg.serial.reconnect_interval_ms = n["reconnect_interval_ms"].as<int>();
         if (n["max_backlog_bytes"]) cfg.serial.max_backlog_bytes = n["max_backlog_bytes"].as<size_t>();
         if (n["fake"]) cfg.serial.fake = n["fake"].as<bool>();
+        if (n["transport_mode"]) cfg.serial.transport_mode = n["transport_mode"].as<std::string>();
       }
 
       if (auto n = root["bandwidth"]) {
@@ -93,6 +98,9 @@ Config Config::load(int argc, char** argv) {
   for (auto& [key, val] : overrides) {
     if (key == "camera.exposure_time") cfg.camera.exposure_time = std::stod(val);
     else if (key == "camera.gain") cfg.camera.gain = std::stod(val);
+    else if (key == "camera.gamma") cfg.camera.gamma = std::stod(val);
+    else if (key == "camera.saturation") cfg.camera.saturation = std::stoi(val);
+    else if (key == "camera.contrast") cfg.camera.contrast = std::stod(val);
     else if (key == "camera.fake") cfg.camera.fake = (val == "true" || val == "1");
     else if (key == "encoder.crop_size") cfg.encoder.crop_size = std::stoi(val);
     else if (key == "encoder.output_size") cfg.encoder.output_size = std::stoi(val);
@@ -104,6 +112,7 @@ Config Config::load(int argc, char** argv) {
     else if (key == "serial.port") cfg.serial.port = val;
     else if (key == "serial.baud_rate") cfg.serial.baud_rate = std::stoi(val);
     else if (key == "serial.fake") cfg.serial.fake = (val == "true" || val == "1");
+    else if (key == "serial.transport_mode") cfg.serial.transport_mode = val;
     else if (key == "bandwidth.limit_kbytes_per_s") cfg.bandwidth.limit_kbytes_per_s = std::stod(val);
     else if (key == "display.enable") cfg.display.enable = (val == "true" || val == "1");
     else LOG_WARN("Unknown override key: %s", key.c_str());
@@ -118,11 +127,34 @@ void Config::validate() {
     if (v < lo) { LOG_WARN("%s=%d too low, clamped to %d", name, (int)v, (int)lo); v = lo; }
     if (v > hi) { LOG_WARN("%s=%d too high, clamped to %d", name, (int)v, (int)hi); v = hi; }
   };
+  auto normalize_transport_mode = [](std::string* mode) {
+    if (mode == nullptr) return;
+    std::transform(mode->begin(), mode->end(), mode->begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (*mode == "chunk_v1" || *mode == "legacy" || *mode == "legacy_chunk") {
+      *mode = "legacy_chunk_v1";
+      return;
+    }
+    if (*mode == "raw" || *mode == "raw_annexb" || *mode == "raw_h264_annexb") {
+      *mode = "raw_h264";
+      return;
+    }
+    if (*mode != "raw_h264" && *mode != "legacy_chunk_v1") {
+      LOG_WARN("serial.transport_mode=%s invalid, fallback to raw_h264", mode->c_str());
+      *mode = "raw_h264";
+    }
+  };
 
   clamp(encoder.output_fps, 1, 60, "output_fps");
   clamp(encoder.motion_trail_frames, 0, 15, "motion_trail_frames");
   clamp(encoder.motion_erode_px, 0, 20, "motion_erode_px");
   clamp(encoder.motion_dilate_px, 0, 20, "motion_dilate_px");
+  if (camera.exposure_time < 1000.0) camera.exposure_time = 1000.0;
+  if (camera.gamma < 0.1) camera.gamma = 0.1;
+  if (camera.gamma > 4.0) camera.gamma = 4.0;
+  if (camera.contrast < 0.1) camera.contrast = 0.1;
+  if (camera.contrast > 4.0) camera.contrast = 4.0;
+  clamp(camera.saturation, 0, 128, "saturation");
 
   if (encoder.trail_disable_motion_ratio < 0.0) encoder.trail_disable_motion_ratio = 0.0;
   if (encoder.trail_disable_motion_ratio > 1.0) encoder.trail_disable_motion_ratio = 1.0;
@@ -137,5 +169,6 @@ void Config::validate() {
     serial.flush_interval_ms = 20;
   }
   if (serial.reconnect_interval_ms < 100) serial.reconnect_interval_ms = 100;
+  normalize_transport_mode(&serial.transport_mode);
   if (debug.dump_every_n_frames < 1) debug.dump_every_n_frames = 1;
 }

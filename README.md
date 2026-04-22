@@ -14,9 +14,9 @@ Thread 1: Camera         Thread 2: Pipeline           Thread 3: Display (可选)
   Bayer→BGR 转换            ROI裁剪 + 缩放                cv::imshow × 4
   写入 FrameSlot ────→     静态区域模糊 + 运动轨迹         debug dump
                             GStreamer x264 编码
-                            直接分片为 288B 串口 payload
-                            构建 300B 帧 (magic+seq+CRC)
-                            阻塞写入串口 ──→ /dev/ttyACM0
+                            默认输出 raw H.264 Annex-B 字节流
+                            阻塞写入 USB CDC ──→ /dev/ttyACM0 ──→ 云台板自定义图像桥
+                            可选 legacy_chunk_v1 回退旧 300B 内层包协议
 ```
 
 **对比 ROS2 版本的改进：**
@@ -27,7 +27,8 @@ Thread 1: Camera         Thread 2: Pipeline           Thread 3: Display (可选)
 - SPSC 帧槽替代 ROS2 executor 调度（零抖动）
 - 构建：`cmake && make` 替代 `colcon build`
 
-**串口帧协议与接收端完全兼容。**
+默认链路面向 `raw H.264 -> C板 USB CDC -> 0x0310 -> 自定义客户端`。
+若仍需兼容仓库里的旧 `decoder/serial_decoder.py`，可切回 `serial.transport_mode=legacy_chunk_v1`。
 
 ## 文件结构
 
@@ -111,13 +112,13 @@ make -j$(nproc)
 
 ```bash
 ./doorlock_sniper --config ../config/sniper.yaml \
-  --set encoder.output_size=300 \
+  --set encoder.output_size=224 \
   --set serial.port=/dev/ttyACM1
 ```
 
 ### 接收端（操作手电脑）
 
-串口直连：
+串口直连（仅 legacy_chunk_v1 旧内层包模式）：
 
 ```bash
 python3 decoder/serial_decoder.py --port /dev/ttyACM0
@@ -136,6 +137,8 @@ python3 decoder/mqtt_decoder.py --broker 192.168.12.1 --mqtt-port 3333
 ```
 
 合成相机生成移动目标画面，内置解码器回环验证全链路（编码 → 分帧 → CRC → 解码）。
+默认 `raw_h264` 模式验证“编码 -> raw H.264 字节流 -> 解码”；
+若切到 `legacy_chunk_v1`，则继续验证“编码 -> 300B 分块 -> CRC -> 解码”。
 
 ## 配置参数
 
@@ -143,13 +146,34 @@ python3 decoder/mqtt_decoder.py --broker 192.168.12.1 --mqtt-port 3333
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| `encoder.output_size` | 300 | 编码分辨率（正方形） |
-| `encoder.target_bitrate` | 80 | x264 目标码率 (kbps) |
+| `camera.exposure_time` | 15000 | 曝光时间（微秒），默认略提亮实机画面 |
+| `camera.gain` | 10.0 | 相机模拟/数字增益 |
+| `camera.gamma` | 1.25 | 相机侧 Gamma，优先提亮暗部而不过分抬噪 |
+| `camera.saturation` | 36 | 相机侧饱和度，默认压低到更自然的彩色观感 |
+| `camera.contrast` | 0.90 | 相机侧对比度，默认轻微压低以避免高光和色块过炸 |
+| `encoder.output_size` | 160 | 编码分辨率（正方形） |
+| `encoder.output_fps` | 14 | 输出帧率，默认按稳定彩色档限制在低带宽链路可承受范围内 |
+| `encoder.target_bitrate` | 84 | x264 目标码率 (kbps) |
 | `encoder.x264_preset` | veryslow | x264 速度预设 |
+| `encoder.force_monochrome` | false | 默认保留局部彩色：静态背景灰度化，运动区域与中心区保持彩色 |
 | `bandwidth.limit_kbytes_per_s` | 14.0 | 串口发送带宽上限 (KB/s) |
 | `serial.baud_rate` | 921600 | 串口波特率 |
+| `serial.transport_mode` | raw_h264 | `raw_h264` 对接云台板桥接；`legacy_chunk_v1` 保留旧串口分包 |
 | `camera.fake` | false | 使用合成测试图 |
 | `serial.fake` | false | 使用内存回环（不需要真实串口） |
+
+分辨率建议：
+
+- 当前这条链路优先使用 `160` 档做默认档。
+- 若现场确认颜色和亮度都已调顺、链路仍有余量，再尝试抬到 `176`。
+- 对 `0x0310` 这种强带宽约束链路来说，分辨率不是越高越好；先保稳定和彩色自然观感更重要。
+
+颜色策略说明：
+
+- 默认彩色模式不是“整帧全彩”，而是“中心动态保彩”。
+- 静态背景会先做灰度化和模糊，减少低码率下的彩色脏块。
+- 只有中心区域内检测到动态的像素才恢复彩色；中心区域静止时仍保持黑白。
+- 这样可以尽量保留弹道、灯条和目标附近的颜色提示，同时避免主体整块区域因为轻微运动重新变成彩色脏块。
 
 ---
 

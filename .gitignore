@@ -22,3 +22,7 @@ Galaxy_camera/sample/**/bin/
 
 # Debug output
 sniper_debug_imgs/
+.omx/
+standalone/build-real/
+Galaxy_camera/lib/x86_64/*.cache
+.omg/

@@ -53,7 +53,7 @@ else()
 
     target_include_directories(doorlock_sniper PRIVATE ${GALAXY_INC})
     target_link_directories(doorlock_sniper PRIVATE ${GALAXY_LIB})
-    target_link_libraries(doorlock_sniper PRIVATE gxiapi dximageproc)
+    target_link_libraries(doorlock_sniper PRIVATE gxiapi)
 
     set_target_properties(doorlock_sniper PROPERTIES
         BUILD_RPATH "${GALAXY_LIB}"

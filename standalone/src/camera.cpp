@@ -32,6 +32,20 @@ void set_optional_int_node(GX_DEV_HANDLE dev, const char* name, int64_t value) {
   GXSetIntValue(dev, name, value);
 }
 
+void set_optional_float_node(GX_DEV_HANDLE dev, const char* name, double value) {
+  GX_NODE_ACCESS_MODE mode = GX_NODE_ACCESS_MODE_NI;
+  if (GXGetNodeAccessMode(dev, name, &mode) != GX_STATUS_SUCCESS || !is_node_writable(mode))
+    return;
+  GXSetFloatValue(dev, name, value);
+}
+
+void set_optional_bool_node(GX_DEV_HANDLE dev, const char* name, bool value) {
+  GX_NODE_ACCESS_MODE mode = GX_NODE_ACCESS_MODE_NI;
+  if (GXGetNodeAccessMode(dev, name, &mode) != GX_STATUS_SUCCESS || !is_node_writable(mode))
+    return;
+  GXSetBoolValue(dev, name, value);
+}
+
 void set_optional_enum_node(GX_DEV_HANDLE dev, const char* name, const char* value) {
   GX_NODE_ACCESS_MODE mode = GX_NODE_ACCESS_MODE_NI;
   if (GXGetNodeAccessMode(dev, name, &mode) != GX_STATUS_SUCCESS || !is_node_writable(mode))
@@ -247,53 +261,61 @@ void Camera::configure_galaxy_environment() {
 }
 
 void Camera::open_device() {
-  uint32_t device_count = 0;
-  GX_STATUS status;
   while (running_.load(std::memory_order_acquire)) {
-    status = GXUpdateAllDeviceList(&device_count, 1000);
-    if (status == GX_STATUS_SUCCESS && device_count > 0) break;
-    if (status != GX_STATUS_SUCCESS)
+    uint32_t device_count = 0;
+    GX_STATUS status = GXUpdateAllDeviceList(&device_count, 1000);
+    if (status != GX_STATUS_SUCCESS) {
       LOG_WARN("Enumerate cameras failed: [%d] %s", status, last_error_string(status).c_str());
-    else
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      continue;
+    }
+    if (device_count == 0) {
       LOG_WARN("No Daheng camera found, retrying...");
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      continue;
+    }
+
+    LOG_INFO("Found %u Daheng camera(s)", device_count);
+    status = GXOpenDeviceByIndex(1, &device_handle_);
+    if (status != GX_STATUS_SUCCESS) {
+      LOG_WARN("Open camera failed: [%d] %s, retrying...",
+               status, last_error_string(status).c_str());
+      device_handle_ = nullptr;
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      continue;
+    }
+
+    GX_STRING_VALUE vendor{}, model{}, serial{};
+    if (GXGetStringValue(device_handle_, "DeviceVendorName", &vendor) == GX_STATUS_SUCCESS)
+      LOG_INFO("Vendor: %s", vendor.strCurValue);
+    if (GXGetStringValue(device_handle_, "DeviceModelName", &model) == GX_STATUS_SUCCESS)
+      LOG_INFO("Model: %s", model.strCurValue);
+    if (GXGetStringValue(device_handle_, "DeviceSerialNumber", &serial) == GX_STATUS_SUCCESS)
+      LOG_INFO("Serial: %s", serial.strCurValue);
+
+    GX_NODE_ACCESS_MODE access = GX_NODE_ACCESS_MODE_NI;
+    status = GXGetNodeAccessMode(device_handle_, "PixelColorFilter", &access);
+    if (status == GX_STATUS_SUCCESS && (access == GX_NODE_ACCESS_MODE_RO ||
+        access == GX_NODE_ACCESS_MODE_WO || access == GX_NODE_ACCESS_MODE_RW)) {
+      GX_ENUM_VALUE pixel_filter{};
+      GXGetEnumValue(device_handle_, "PixelColorFilter", &pixel_filter);
+      color_filter_ = pixel_filter.stCurValue.nCurValue;
+      is_color_camera_ = (color_filter_ != GX_COLOR_FILTER_NONE);
+    } else {
+      is_color_camera_ = false;
+      color_filter_ = GX_COLOR_FILTER_NONE;
+    }
+    LOG_INFO("Camera type: %s", is_color_camera_ ? "color" : "monochrome");
+
+    GX_INT_VALUE wv{}, hv{};
+    GXGetIntValue(device_handle_, "Width", &wv);
+    GXGetIntValue(device_handle_, "Height", &hv);
+    image_width_ = static_cast<int>(wv.nCurValue);
+    image_height_ = static_cast<int>(hv.nCurValue);
+    LOG_INFO("Image size: %d x %d", image_width_, image_height_);
+    return;
   }
-  if (!running_.load(std::memory_order_acquire))
-    throw std::runtime_error("Shutdown while waiting for camera");
-
-  LOG_INFO("Found %u Daheng camera(s)", device_count);
-  status = GXOpenDeviceByIndex(1, &device_handle_);
-  if (status != GX_STATUS_SUCCESS)
-    throw std::runtime_error("GXOpenDeviceByIndex failed: " + last_error_string(status));
-
-  GX_STRING_VALUE vendor{}, model{}, serial{};
-  if (GXGetStringValue(device_handle_, "DeviceVendorName", &vendor) == GX_STATUS_SUCCESS)
-    LOG_INFO("Vendor: %s", vendor.strCurValue);
-  if (GXGetStringValue(device_handle_, "DeviceModelName", &model) == GX_STATUS_SUCCESS)
-    LOG_INFO("Model: %s", model.strCurValue);
-  if (GXGetStringValue(device_handle_, "DeviceSerialNumber", &serial) == GX_STATUS_SUCCESS)
-    LOG_INFO("Serial: %s", serial.strCurValue);
-
-  GX_NODE_ACCESS_MODE access = GX_NODE_ACCESS_MODE_NI;
-  status = GXGetNodeAccessMode(device_handle_, "PixelColorFilter", &access);
-  if (status == GX_STATUS_SUCCESS && (access == GX_NODE_ACCESS_MODE_RO ||
-      access == GX_NODE_ACCESS_MODE_WO || access == GX_NODE_ACCESS_MODE_RW)) {
-    GX_ENUM_VALUE pixel_filter{};
-    GXGetEnumValue(device_handle_, "PixelColorFilter", &pixel_filter);
-    color_filter_ = pixel_filter.stCurValue.nCurValue;
-    is_color_camera_ = (color_filter_ != GX_COLOR_FILTER_NONE);
-  } else {
-    is_color_camera_ = false;
-    color_filter_ = GX_COLOR_FILTER_NONE;
-  }
-  LOG_INFO("Camera type: %s", is_color_camera_ ? "color" : "monochrome");
-
-  GX_INT_VALUE wv{}, hv{};
-  GXGetIntValue(device_handle_, "Width", &wv);
-  GXGetIntValue(device_handle_, "Height", &hv);
-  image_width_ = static_cast<int>(wv.nCurValue);
-  image_height_ = static_cast<int>(hv.nCurValue);
-  LOG_INFO("Image size: %d x %d", image_width_, image_height_);
+  throw std::runtime_error("Shutdown while waiting for camera");
 }
 
 void Camera::configure_device() {
@@ -302,8 +324,24 @@ void Camera::configure_device() {
   GXSetAcqusitionBufferNumber(device_handle_, kAcquisitionBufferNum);
   set_optional_int_node(device_handle_, "StreamTransferSize", kUsbTransferSize);
   set_optional_int_node(device_handle_, "StreamTransferNumberUrb", kUsbTransferUrbNum);
-  if (is_color_camera_)
+  if (is_color_camera_) {
     set_optional_enum_node(device_handle_, "BalanceWhiteAuto", "Once");
+    // 优先把颜色观感拉回“自然可看”，目的是当前链路首先要避免灯条和高光区域过饱和发炸，
+    // 再通过较温和的 Gamma 把偏暗画面提起来；这些都在相机侧完成，能减少后续编码前就已经失真的风险。
+    set_optional_enum_node(device_handle_, "SaturationMode", "On");
+    set_optional_int_node(device_handle_, "Saturation", cfg_.camera.saturation);
+    set_optional_float_node(device_handle_, "Contrast", cfg_.camera.contrast);
+  }
+  set_optional_bool_node(device_handle_, "GammaEnable", true);
+  set_optional_enum_node(device_handle_, "GammaMode", "User");
+  set_optional_float_node(device_handle_, "Gamma", cfg_.camera.gamma);
+
+  LOG_INFO("Camera tuning: exposure=%.0fus gain=%.2f gamma=%.2f saturation=%d contrast=%.2f",
+           cfg_.camera.exposure_time,
+           cfg_.camera.gain,
+           cfg_.camera.gamma,
+           cfg_.camera.saturation,
+           cfg_.camera.contrast);
 }
 
 void Camera::ensure_buffers(int w, int h) {
