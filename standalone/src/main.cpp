@@ -64,8 +64,8 @@ int main(int argc, char** argv) {
   // Fake decoder display (only in fake serial mode)
   std::thread decoder_thread;
   if (cfg.serial.fake) {
-    decoder_thread = std::thread([&serial, &decoder_display]() {
-      FakeDecoder decoder(serial, decoder_display, g_running);
+    decoder_thread = std::thread([&cfg, &serial, &decoder_display]() {
+      FakeDecoder decoder(cfg, serial, decoder_display, g_running);
       decoder.run();
     });
 

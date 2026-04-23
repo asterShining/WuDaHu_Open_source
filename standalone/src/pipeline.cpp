@@ -18,7 +18,9 @@ static int64_t now_ns() {
 Pipeline::Pipeline(const Config& cfg, FrameExchange& frame_in, DisplayExchange& display_out,
                    SerialPort& serial, std::atomic<bool>& running)
     : cfg_(cfg), frame_in_(frame_in), display_out_(display_out),
-      serial_(serial), running_(running) {}
+      serial_(serial), running_(running) {
+  raw_tx_buffer_.reserve(2048);
+}
 
 Pipeline::~Pipeline() {
   shutdown_gstreamer();
@@ -31,11 +33,13 @@ void Pipeline::run() {
   serial_.open(cfg_.serial.port, cfg_.serial.baud_rate);
   pending_stream_reset_ = true;
   last_reconnect_ns_ = now_ns();
+  last_raw_credit_ns_ = last_reconnect_ns_;
+  raw_tx_credit_bytes_ = std::max(1.0, cfg_.bandwidth.limit_kbytes_per_s * cfg_.serial.flush_interval_ms);
 
-  LOG_INFO("Pipeline started: crop=%d -> %dx%d@%dfps %dkbps, tx_limit=%.2fkB/s",
+  LOG_INFO("Pipeline started: crop=%d -> %dx%d@%dfps %dkbps, tx_limit=%.2fkB/s transport=%s",
            cfg_.encoder.crop_size, cfg_.encoder.output_size, cfg_.encoder.output_size,
            cfg_.encoder.output_fps, cfg_.encoder.target_bitrate,
-           cfg_.bandwidth.limit_kbytes_per_s);
+           cfg_.bandwidth.limit_kbytes_per_s, cfg_.serial.transport_mode.c_str());
 
   cv::Mat input_frame;
   const int64_t frame_interval_ns = 1000000000LL / std::max(cfg_.encoder.output_fps, 1);
@@ -110,8 +114,11 @@ void Pipeline::init_gstreamer() {
   gst_caps_unref(caps);
 
   // x264 configuration
-  const bool low_bitrate = (cfg_.encoder.target_bitrate <= 80);
-  const int key_int = std::max(cfg_.encoder.output_fps, 1);
+  // Keep the "low bitrate" lane slightly wider in the real hardware path so that
+  // grayscale 88-96kbps presets still get the more recovery-friendly encoder knobs.
+  const bool low_bitrate = (cfg_.encoder.target_bitrate <= 96);
+  // Use a short GOP so that the client can recover quickly after any dropped 0x0310 blocks.
+  const int key_int_max = std::max(1, (cfg_.encoder.output_fps + 1) / 2);
   const int default_speed = low_bitrate ? 9 : 3;
   int speed_preset = default_speed;
 
@@ -141,10 +148,10 @@ void Pipeline::init_gstreamer() {
         "bitrate", cfg_.encoder.target_bitrate,
         "speed-preset", speed_preset,
         "tune", 0x00000004, "byte-stream", TRUE,
-        "key-int-max", key_int, "bframes", 0,
+        "key-int-max", key_int_max, "bframes", 0,
         "rc-lookahead", 0, "sync-lookahead", 0,
         "sliced-threads", TRUE, "ref", 1, "aud", TRUE,
-        "vbv-buf-capacity", 500,
+        "vbv-buf-capacity", 150,
         "option-string", "repeat-headers=1:scenecut=0:force-cfr=1",
         "pass", 0, nullptr);
   } else {
@@ -152,7 +159,7 @@ void Pipeline::init_gstreamer() {
         "bitrate", cfg_.encoder.target_bitrate,
         "speed-preset", speed_preset,
         "tune", 0x00000004, "byte-stream", TRUE,
-        "key-int-max", 2 * cfg_.encoder.output_fps, "bframes", 0,
+        "key-int-max", key_int_max, "bframes", 0,
         "rc-lookahead", 0, "sync-lookahead", 0,
         "sliced-threads", TRUE, "aud", TRUE,
         "option-string", "repeat-headers=1:scenecut=0:ref=1:force-cfr=1",
@@ -263,18 +270,22 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
                          static_cast<double>(motion_mask.total());
   bool suppress_trail = (motion_ratio >= cfg_.encoder.trail_disable_motion_ratio);
 
-  // Center clear
+  cv::Mat center_mask = cv::Mat::zeros(motion_mask.size(), CV_8UC1);
   if (cfg_.encoder.center_clear_size > 0) {
     int cs = std::min({cfg_.encoder.center_clear_size, working.cols, working.rows});
     int x0 = std::max(0, working.cols / 2 - cs / 2);
     int y0 = std::max(0, working.rows / 2 - cs / 2);
     int cw = std::min(cs, working.cols - x0);
     int ch = std::min(cs, working.rows - y0);
-    cv::rectangle(motion_mask, cv::Rect(x0, y0, cw, ch), cv::Scalar(255), cv::FILLED);
+    cv::rectangle(center_mask, cv::Rect(x0, y0, cw, ch), cv::Scalar(255), cv::FILLED);
   }
 
   cv::Mat static_base = working.clone();
-  if (!cfg_.encoder.force_monochrome && cfg_.encoder.target_bitrate <= 80) {
+  if (!cfg_.encoder.force_monochrome) {
+    // Keep the whole static frame in grayscale first, then restore color only for
+    // the center-region motion mask. This matches the paper's "static background
+    // desaturated, dynamic cues colored" intent, while avoiding the current issue
+    // where any moving block anywhere in the frame turns into a noisy full-color patch.
     cv::Mat gray_bg;
     cv::cvtColor(static_base, gray_bg, cv::COLOR_BGR2GRAY);
     cv::cvtColor(gray_bg, static_base, cv::COLOR_GRAY2BGR);
@@ -286,7 +297,9 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
                    std::max(0.0, cfg_.encoder.bg_blur_sigma));
 
   cv::Mat focused = blurred.clone();
-  working.copyTo(focused, motion_mask);
+  cv::Mat center_motion_mask;
+  cv::bitwise_and(motion_mask, center_mask, center_motion_mask);
+  working.copyTo(focused, center_motion_mask);
   if (static_out) focused.copyTo(*static_out);
 
   // Motion trail
@@ -299,10 +312,12 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
 
     size_t hist_size = motion_mask_history_.size();
     if (!suppress_trail && hist_size > 1 && hist_size == trail_frame_history_.size()) {
-      cv::Mat trail_mask = motion_mask.clone();
+      cv::Mat trail_mask = center_motion_mask.clone();
       cv::Mat trail_img = working.clone();
       for (size_t i = 0; i < hist_size - 1; ++i) {
-        cv::bitwise_or(trail_mask, motion_mask_history_[i], trail_mask);
+        cv::Mat historical_center_motion;
+        cv::bitwise_and(motion_mask_history_[i], center_mask, historical_center_motion);
+        cv::bitwise_or(trail_mask, historical_center_motion, trail_mask);
         cv::max(trail_img, trail_frame_history_[i], trail_img);
       }
       trail_img.copyTo(focused, trail_mask);
@@ -343,8 +358,6 @@ void Pipeline::pull_and_transmit() {
   const int64_t window_ns = static_cast<int64_t>(cfg_.bandwidth.window_s * 1e9);
   const size_t window_limit_bytes = static_cast<size_t>(
       cfg_.bandwidth.limit_kbytes_per_s * 1000.0 * cfg_.bandwidth.window_s);
-  const size_t max_backlog_bytes = static_cast<size_t>(
-      cfg_.bandwidth.limit_kbytes_per_s * 1000.0 * cfg_.bandwidth.max_tx_delay_s);
 
   // Pull all available H.264 data from GStreamer
   while (true) {
@@ -368,11 +381,34 @@ void Pipeline::pull_and_transmit() {
     if (t - last_reconnect_ns_ >= cfg_.serial.reconnect_interval_ms * 1000000LL) {
       if (serial_.open(cfg_.serial.port, cfg_.serial.baud_rate)) {
         pending_stream_reset_ = true;
+        last_raw_credit_ns_ = t;
+        raw_tx_credit_bytes_ = std::max(1.0, cfg_.bandwidth.limit_kbytes_per_s * cfg_.serial.flush_interval_ms);
       }
       last_reconnect_ns_ = t;
     }
     // Still do backlog management even when serial is down
     clip_backlog_if_needed();
+    return;
+  }
+
+  if (cfg_.serial.transport_mode == "raw_h264") {
+    transmit_raw_stream(now_ns(), window_limit_bytes);
+    clip_backlog_if_needed();
+
+    int64_t t = now_ns();
+    if (t - last_telemetry_ns_ > 1000000000LL) {
+      while (!sent_window_.empty() && (t - sent_window_.front().first) > window_ns) {
+        sent_window_bytes_ -= sent_window_.front().second;
+        sent_window_.pop_front();
+      }
+      double window_kb = static_cast<double>(sent_window_bytes_) / 1000.0;
+      double avg_kb_s = window_kb / cfg_.bandwidth.window_s;
+      LOG_INFO("TX(raw): window=%.2f/%.2fkB avg=%.2fkB/s backlog=%zuB credit=%.1fB dropped=%luB",
+               window_kb, static_cast<double>(window_limit_bytes) / 1000.0,
+               avg_kb_s, stream_buf_.size(), raw_tx_credit_bytes_,
+               static_cast<unsigned long>(dropped_bytes_));
+      last_telemetry_ns_ = t;
+    }
     return;
   }
 
@@ -427,6 +463,64 @@ void Pipeline::pull_and_transmit() {
              avg_kb_s, stream_buf_.size(), static_cast<unsigned long>(dropped_bytes_));
     last_telemetry_ns_ = t;
   }
+}
+
+void Pipeline::transmit_raw_stream(int64_t now_ns_value, size_t window_limit_bytes) {
+  const int64_t window_ns = static_cast<int64_t>(cfg_.bandwidth.window_s * 1e9);
+  const double bytes_per_ns = cfg_.bandwidth.limit_kbytes_per_s * 1000.0 / 1e9;
+  const double max_credit_bytes = std::max(
+      1.0, cfg_.bandwidth.limit_kbytes_per_s * 1000.0 * cfg_.bandwidth.max_tx_delay_s);
+
+  if (last_raw_credit_ns_ == 0) {
+    last_raw_credit_ns_ = now_ns_value;
+  }
+
+  if (now_ns_value > last_raw_credit_ns_) {
+    raw_tx_credit_bytes_ += static_cast<double>(now_ns_value - last_raw_credit_ns_) * bytes_per_ns;
+    if (raw_tx_credit_bytes_ > max_credit_bytes) {
+      raw_tx_credit_bytes_ = max_credit_bytes;
+    }
+    last_raw_credit_ns_ = now_ns_value;
+  }
+
+  while (!sent_window_.empty() && (now_ns_value - sent_window_.front().first) > window_ns) {
+    sent_window_bytes_ -= sent_window_.front().second;
+    sent_window_.pop_front();
+  }
+
+  if (stream_buf_.empty()) {
+    return;
+  }
+
+  size_t credit_bytes = static_cast<size_t>(raw_tx_credit_bytes_);
+  if (credit_bytes == 0u) {
+    return;
+  }
+
+  if (sent_window_bytes_ >= window_limit_bytes) {
+    return;
+  }
+
+  size_t available_window_bytes = window_limit_bytes - sent_window_bytes_;
+  size_t payload_len = std::min(stream_buf_.size(), std::min(credit_bytes, available_window_bytes));
+  if (payload_len == 0u) {
+    return;
+  }
+
+  raw_tx_buffer_.resize(payload_len);
+  stream_buf_.peek(raw_tx_buffer_.data(), 0, payload_len);
+  if (!serial_.write_all(raw_tx_buffer_.data(), payload_len)) {
+    serial_.close();
+    return;
+  }
+
+  stream_buf_.consume(payload_len);
+  raw_tx_credit_bytes_ -= static_cast<double>(payload_len);
+  if (raw_tx_credit_bytes_ < 0.0) {
+    raw_tx_credit_bytes_ = 0.0;
+  }
+  sent_window_.emplace_back(now_ns_value, payload_len);
+  sent_window_bytes_ += payload_len;
 }
 
 void Pipeline::build_and_send_chunk(uint8_t flags) {

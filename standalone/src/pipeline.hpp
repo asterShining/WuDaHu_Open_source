@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <deque>
+#include <vector>
 
 class Pipeline {
  public:
@@ -27,6 +28,7 @@ class Pipeline {
   cv::Mat preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::Mat* static_out);
   void push_frame_to_gstreamer(const cv::Mat& frame);
   void pull_and_transmit();
+  void transmit_raw_stream(int64_t now_ns, size_t window_limit_bytes);
   void build_and_send_chunk(uint8_t flags);
   void clip_backlog_if_needed();
 
@@ -62,6 +64,9 @@ class Pipeline {
 
   // Serial reconnect timing
   int64_t last_reconnect_ns_ = 0;
+  int64_t last_raw_credit_ns_ = 0;
+  double raw_tx_credit_bytes_ = 0.0;
+  std::vector<uint8_t> raw_tx_buffer_;
 
   // Image processing state
   cv::Mat background_gray_f32_;
