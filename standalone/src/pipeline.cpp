@@ -9,6 +9,50 @@
 #include <cstring>
 #include <thread>
 
+namespace {
+
+constexpr size_t kH264MaxPendingBytes = 65536;
+constexpr int kH264NalNonIDR = 1;
+constexpr int kH264NalIDR = 5;
+constexpr int kH264NalSPS = 7;
+constexpr int kH264NalPPS = 8;
+
+int find_annexb_start_code(const std::vector<uint8_t>& data, size_t offset) {
+  if (data.size() < 3 || offset >= data.size()) return -1;
+  for (size_t i = offset; i + 3 <= data.size(); ++i) {
+    if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+      return static_cast<int>(i);
+    }
+    if (i + 4 <= data.size() && data[i] == 0 && data[i + 1] == 0 &&
+        data[i + 2] == 0 && data[i + 3] == 1) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
+size_t annexb_start_code_len(const std::vector<uint8_t>& data, size_t pos) {
+  if (pos + 4 <= data.size() && data[pos] == 0 && data[pos + 1] == 0 &&
+      data[pos + 2] == 0 && data[pos + 3] == 1) {
+    return 4;
+  }
+  return 3;
+}
+
+int h264_nal_type(const std::vector<uint8_t>& nal) {
+  int start = find_annexb_start_code(nal, 0);
+  if (start < 0) return -1;
+  size_t header = static_cast<size_t>(start) + annexb_start_code_len(nal, static_cast<size_t>(start));
+  if (header >= nal.size()) return -1;
+  return nal[header] & 0x1F;
+}
+
+bool h264_is_vcl(int nal_type) {
+  return nal_type == kH264NalNonIDR || nal_type == kH264NalIDR;
+}
+
+}  // namespace
+
 static int64_t now_ns() {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -296,7 +340,9 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
 
   cv::Mat focused = blurred.clone();
   cv::Mat color_mask = center_mask.clone();
+  cv::Mat trail_mask = cv::Mat::zeros(motion_mask.size(), CV_8UC1);
   if (!suppress_trail) {
+    trail_mask = motion_mask.clone();
     cv::bitwise_or(color_mask, motion_mask, color_mask);
   }
   working.copyTo(focused, color_mask);
@@ -312,7 +358,6 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
 
     size_t hist_size = motion_mask_history_.size();
     if (!suppress_trail && hist_size > 1 && hist_size == trail_frame_history_.size()) {
-      cv::Mat trail_mask = color_mask.clone();
       cv::Mat trail_img = working.clone();
       for (size_t i = 0; i < hist_size - 1; ++i) {
         cv::bitwise_or(trail_mask, motion_mask_history_[i], trail_mask);
@@ -366,7 +411,7 @@ void Pipeline::pull_and_transmit() {
     if (buffer) {
       GstMapInfo map;
       if (gst_buffer_map(buffer, &map, GST_MAP_READ)) {
-        stream_buf_.append(map.data, map.size);
+        append_h264_stream(map.data, map.size);
         gst_buffer_unmap(buffer, &map);
       }
     }
@@ -460,6 +505,73 @@ void Pipeline::pull_and_transmit() {
              window_kb, static_cast<double>(window_limit_bytes) / 1000.0,
              avg_kb_s, stream_buf_.size(), static_cast<unsigned long>(dropped_bytes_));
     last_telemetry_ns_ = t;
+  }
+}
+
+void Pipeline::append_h264_stream(const uint8_t* data, size_t len) {
+  if (!data || len == 0) return;
+
+  h264_pending_bytes_.insert(h264_pending_bytes_.end(), data, data + len);
+  while (true) {
+    int first_start = find_annexb_start_code(h264_pending_bytes_, 0);
+    if (first_start < 0) {
+      if (h264_pending_bytes_.size() > 4) {
+        h264_pending_bytes_.erase(h264_pending_bytes_.begin(),
+                                  h264_pending_bytes_.end() - 4);
+      }
+      return;
+    }
+    if (first_start > 0) {
+      h264_pending_bytes_.erase(h264_pending_bytes_.begin(),
+                                h264_pending_bytes_.begin() + first_start);
+    }
+
+    size_t first_len = annexb_start_code_len(h264_pending_bytes_, 0);
+    int second_start = find_annexb_start_code(h264_pending_bytes_, first_len);
+    if (second_start < 0) {
+      if (h264_pending_bytes_.size() > kH264MaxPendingBytes) {
+        LOG_WARN("H.264 pending NAL too large (%zuB), dropping partial data",
+                 h264_pending_bytes_.size());
+        h264_pending_bytes_.clear();
+      }
+      return;
+    }
+
+    std::vector<uint8_t> nal(h264_pending_bytes_.begin(),
+                             h264_pending_bytes_.begin() + second_start);
+    h264_pending_bytes_.erase(h264_pending_bytes_.begin(),
+                              h264_pending_bytes_.begin() + second_start);
+    append_h264_nal_to_stream(nal);
+  }
+}
+
+void Pipeline::append_h264_nal_to_stream(const std::vector<uint8_t>& nal) {
+  if (nal.empty()) return;
+
+  int nal_type = h264_nal_type(nal);
+  if (nal_type == kH264NalSPS) {
+    cached_h264_sps_ = nal;
+    h264_au_has_sps_ = true;
+  } else if (nal_type == kH264NalPPS) {
+    cached_h264_pps_ = nal;
+    h264_au_has_pps_ = true;
+  } else if (nal_type == kH264NalIDR) {
+    if ((!h264_au_has_sps_ || !h264_au_has_pps_) &&
+        !cached_h264_sps_.empty() && !cached_h264_pps_.empty()) {
+      stream_buf_.append(cached_h264_sps_.data(), cached_h264_sps_.size());
+      stream_buf_.append(cached_h264_pps_.data(), cached_h264_pps_.size());
+      repeated_h264_headers_++;
+      if (repeated_h264_headers_ <= 3 || repeated_h264_headers_ % 60 == 0) {
+        LOG_INFO("Repeated cached SPS/PPS before IDR (count=%lu)",
+                 static_cast<unsigned long>(repeated_h264_headers_));
+      }
+    }
+  }
+
+  stream_buf_.append(nal.data(), nal.size());
+  if (h264_is_vcl(nal_type)) {
+    h264_au_has_sps_ = false;
+    h264_au_has_pps_ = false;
   }
 }
 

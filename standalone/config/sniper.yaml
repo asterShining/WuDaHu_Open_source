@@ -15,12 +15,12 @@ encoder:
   static_simplify: true
   motion_threshold: 20
   motion_erode_px: 2
-  motion_dilate_px: 2
-  motion_trail_frames: 3
-  trail_disable_motion_ratio: 0.18
+  motion_dilate_px: 1
+  motion_trail_frames: 1
+  trail_disable_motion_ratio: 0.06
   bg_update_alpha: 0.006
   bg_blur_sigma: 2.4
-  center_clear_size: 160
+  center_clear_size: 72
   force_monochrome: false
 
 serial:

@@ -28,6 +28,8 @@ class Pipeline {
   cv::Mat preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::Mat* static_out);
   void push_frame_to_gstreamer(const cv::Mat& frame);
   void pull_and_transmit();
+  void append_h264_stream(const uint8_t* data, size_t len);
+  void append_h264_nal_to_stream(const std::vector<uint8_t>& nal);
   void transmit_raw_stream(int64_t now_ns, size_t window_limit_bytes);
   void build_and_send_chunk(uint8_t flags);
   void clip_backlog_if_needed();
@@ -46,6 +48,12 @@ class Pipeline {
 
   // Stream buffer: directly from GStreamer to serial chunks (no intermediate 150B packets)
   CircularStreamBuffer<65536> stream_buf_;
+  std::vector<uint8_t> h264_pending_bytes_;
+  std::vector<uint8_t> cached_h264_sps_;
+  std::vector<uint8_t> cached_h264_pps_;
+  uint64_t repeated_h264_headers_ = 0;
+  bool h264_au_has_sps_ = false;
+  bool h264_au_has_pps_ = false;
 
   // Bandwidth limiting
   std::deque<std::pair<int64_t, size_t>> sent_window_;
