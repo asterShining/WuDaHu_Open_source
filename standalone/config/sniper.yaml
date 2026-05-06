@@ -11,7 +11,7 @@ encoder:
   output_size: 176
   output_fps: 15
   target_bitrate: 88
-  x264_preset: "veryfast"
+  x264_preset: "medium"
   static_simplify: true
   motion_threshold: 20
   motion_erode_px: 2
@@ -21,7 +21,7 @@ encoder:
   bg_update_alpha: 0.006
   bg_blur_sigma: 2.4
   center_clear_size: 160
-  force_monochrome: true
+  force_monochrome: false
 
 serial:
   port: "/dev/ttyACM0"

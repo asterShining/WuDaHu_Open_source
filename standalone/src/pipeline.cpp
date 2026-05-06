@@ -282,10 +282,8 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
 
   cv::Mat static_base = working.clone();
   if (!cfg_.encoder.force_monochrome) {
-    // Keep the whole static frame in grayscale first, then restore color only for
-    // the center-region motion mask. This matches the paper's "static background
-    // desaturated, dynamic cues colored" intent, while avoiding the current issue
-    // where any moving block anywhere in the frame turns into a noisy full-color patch.
+    // Match the deployment note: gray/blur static background while keeping the
+    // sight-center region and compact motion cues in color.
     cv::Mat gray_bg;
     cv::cvtColor(static_base, gray_bg, cv::COLOR_BGR2GRAY);
     cv::cvtColor(gray_bg, static_base, cv::COLOR_GRAY2BGR);
@@ -297,9 +295,11 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
                    std::max(0.0, cfg_.encoder.bg_blur_sigma));
 
   cv::Mat focused = blurred.clone();
-  cv::Mat center_motion_mask;
-  cv::bitwise_and(motion_mask, center_mask, center_motion_mask);
-  working.copyTo(focused, center_motion_mask);
+  cv::Mat color_mask = center_mask.clone();
+  if (!suppress_trail) {
+    cv::bitwise_or(color_mask, motion_mask, color_mask);
+  }
+  working.copyTo(focused, color_mask);
   if (static_out) focused.copyTo(*static_out);
 
   // Motion trail
@@ -312,12 +312,10 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
 
     size_t hist_size = motion_mask_history_.size();
     if (!suppress_trail && hist_size > 1 && hist_size == trail_frame_history_.size()) {
-      cv::Mat trail_mask = center_motion_mask.clone();
+      cv::Mat trail_mask = color_mask.clone();
       cv::Mat trail_img = working.clone();
       for (size_t i = 0; i < hist_size - 1; ++i) {
-        cv::Mat historical_center_motion;
-        cv::bitwise_and(motion_mask_history_[i], center_mask, historical_center_motion);
-        cv::bitwise_or(trail_mask, historical_center_motion, trail_mask);
+        cv::bitwise_or(trail_mask, motion_mask_history_[i], trail_mask);
         cv::max(trail_img, trail_frame_history_[i], trail_img);
       }
       trail_img.copyTo(focused, trail_mask);

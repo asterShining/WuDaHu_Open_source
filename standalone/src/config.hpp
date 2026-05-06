@@ -17,7 +17,7 @@ struct Config {
     int output_size = 192;
     int output_fps = 18;
     int target_bitrate = 112;
-    std::string x264_preset = "veryfast";
+    std::string x264_preset = "medium";
     bool static_simplify = true;
     int motion_threshold = 20;
     int motion_erode_px = 2;
