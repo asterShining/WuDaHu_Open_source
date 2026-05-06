@@ -14,10 +14,10 @@ struct Config {
 
   struct Encoder {
     int crop_size = 800;
-    int output_size = 160;
-    int output_fps = 14;
-    int target_bitrate = 84;
-    std::string x264_preset = "veryslow";
+    int output_size = 192;
+    int output_fps = 18;
+    int target_bitrate = 112;
+    std::string x264_preset = "veryfast";
     bool static_simplify = true;
     int motion_threshold = 20;
     int motion_erode_px = 2;
@@ -35,7 +35,7 @@ struct Config {
     int baud_rate = 921600;
     int flush_interval_ms = 20;
     int reconnect_interval_ms = 1000;
-    size_t max_backlog_bytes = 9216;
+    size_t max_backlog_bytes = 3000;
     bool fake = false;
     std::string transport_mode = "raw_h264";
   } serial;
@@ -43,7 +43,7 @@ struct Config {
   struct Bandwidth {
     double limit_kbytes_per_s = 14.0;
     double window_s = 2.0;
-    double max_tx_delay_s = 1.0;
+    double max_tx_delay_s = 0.25;
   } bandwidth;
 
   struct Display {

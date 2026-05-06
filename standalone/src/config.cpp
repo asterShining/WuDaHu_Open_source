@@ -111,9 +111,13 @@ Config Config::load(int argc, char** argv) {
     else if (key == "encoder.force_monochrome") cfg.encoder.force_monochrome = (val == "true" || val == "1");
     else if (key == "serial.port") cfg.serial.port = val;
     else if (key == "serial.baud_rate") cfg.serial.baud_rate = std::stoi(val);
+    else if (key == "serial.flush_interval_ms") cfg.serial.flush_interval_ms = std::stoi(val);
+    else if (key == "serial.max_backlog_bytes") cfg.serial.max_backlog_bytes = static_cast<size_t>(std::stoul(val));
     else if (key == "serial.fake") cfg.serial.fake = (val == "true" || val == "1");
     else if (key == "serial.transport_mode") cfg.serial.transport_mode = val;
     else if (key == "bandwidth.limit_kbytes_per_s") cfg.bandwidth.limit_kbytes_per_s = std::stod(val);
+    else if (key == "bandwidth.window_s") cfg.bandwidth.window_s = std::stod(val);
+    else if (key == "bandwidth.max_tx_delay_s") cfg.bandwidth.max_tx_delay_s = std::stod(val);
     else if (key == "display.enable") cfg.display.enable = (val == "true" || val == "1");
     else LOG_WARN("Unknown override key: %s", key.c_str());
   }

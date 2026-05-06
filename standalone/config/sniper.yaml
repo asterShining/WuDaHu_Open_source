@@ -8,10 +8,10 @@ camera:
 
 encoder:
   crop_size: 800
-  output_size: 160
-  output_fps: 14
-  target_bitrate: 84
-  x264_preset: "veryslow"
+  output_size: 176
+  output_fps: 15
+  target_bitrate: 88
+  x264_preset: "veryfast"
   static_simplify: true
   motion_threshold: 20
   motion_erode_px: 2
@@ -21,21 +21,21 @@ encoder:
   bg_update_alpha: 0.006
   bg_blur_sigma: 2.4
   center_clear_size: 160
-  force_monochrome: false
+  force_monochrome: true
 
 serial:
   port: "/dev/ttyACM0"
   baud_rate: 921600
   flush_interval_ms: 20
   reconnect_interval_ms: 1000
-  max_backlog_bytes: 9216
+  max_backlog_bytes: 3000
   fake: false
   transport_mode: "raw_h264"
 
 bandwidth:
-  limit_kbytes_per_s: 14.0
+  limit_kbytes_per_s: 12.0
   window_s: 2.0
-  max_tx_delay_s: 1.0
+  max_tx_delay_s: 0.25
 
 display:
   enable: true

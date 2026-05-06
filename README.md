@@ -88,6 +88,7 @@ cmake ..
 make -j$(nproc)
 ```
 
+
 无大恒 SDK 环境（仅测试用）：
 
 ```bash
@@ -96,6 +97,51 @@ make -j$(nproc)
 ```
 
 ## 运行
+
+### 实机推荐启动命令（真相机 + 云台板 USB CDC）
+
+先进入真相机构建目录：
+
+```bash
+cd /home/aster/robomaster/Pacific_doorlock_sniper/standalone/build-real
+```
+
+推荐直接使用稳定串口路径启动：
+
+```bash
+D_LIBRARY_PATH=/home/aster/robomaster/Pacific_doorlock_sniper/Galaxy_camera/lib/x86_64:$LD_LIBRARY_PATH \
+./doorlock_sniper \
+  --config /home/aster/robomaster/Pacific_doorlock_sniper/standalone/config/sniper.yaml \
+  --set display.enable=false \
+  --set serial.port=/dev/serial/by-id/usb-YueLuEmbedded_Vision_Comm_port_2078376B5948-if00 \
+  --set serial.transport_mode=raw_h264
+```
+
+若想同时看本机预览窗口，把 `display.enable=false` 改成 `true`：
+
+```bash
+LD_LIBRARY_PATH=/home/aster/robomaster/Pacific_doorlock_sniper/Galaxy_camera/lib/x86_64:$LD_LIBRARY_PATH \
+./doorlock_sniper \
+  --config /home/aster/robomaster/Pacific_doorlock_sniper/standalone/config/sniper.yaml \
+  --set display.enable=true \
+  --set serial.port=/dev/serial/by-id/usb-YueLuEmbedded_Vision_Comm_port_2078376B5948-if00 \
+  --set serial.transport_mode=raw_h264
+```
+
+启动后正常日志应至少包含：
+
+- `Found 1 Daheng camera(s)`
+- `Camera capture started`
+- `Serial port ready: /dev/serial/by-id/...`
+- `Pipeline started: ... transport=raw_h264`
+
+注意：
+
+- 真相机必须使用 `standalone/build-real/doorlock_sniper`。  
+  若使用 `standalone/build/doorlock_sniper`，可能是 `FAKE_ONLY` 版本，只能跑假相机。
+- 推荐优先使用 `/dev/serial/by-id/...`，不要把 `/dev/ttyACM0`、`/dev/ttyACM1` 这类会漂移的节点写死进脚本。
+- 若出现 `TL Error:The device has been open`，说明相机被别的进程占用。先关闭旧的 `doorlock_sniper`、`GxViewer/GalaxyView` 或其它相机调试程序再重启。
+- 若出现 `open(/dev/ttyACM*) failed: No such file or directory`，优先检查当前实际存在的串口节点，或改回 `/dev/serial/by-id/...`。
 
 ### 发送端（机器人上）
 
@@ -116,7 +162,7 @@ make -j$(nproc)
 串口直连（仅 legacy_chunk_v1 旧内层包模式）：
 
 ```bash
-python3 decoder/serial_decoder.py --port /dev/ttyACM0
+python3 decoder/serLial_decoder.py --port /dev/ttyACM0
 ```
 
 MQTT（通过自定义客户端转发）：
