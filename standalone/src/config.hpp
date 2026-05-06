@@ -19,14 +19,14 @@ struct Config {
     int target_bitrate = 112;
     std::string x264_preset = "medium";
     bool static_simplify = true;
-    int motion_threshold = 20;
-    int motion_erode_px = 2;
-    int motion_dilate_px = 1;
-    int motion_trail_frames = 1;
-    double trail_disable_motion_ratio = 0.06;
+    int motion_threshold = 24;
+    int motion_erode_px = 1;
+    int motion_dilate_px = 4;
+    int motion_trail_frames = 4;
+    double trail_disable_motion_ratio = 0.10;
     double bg_update_alpha = 0.006;
-    double bg_blur_sigma = 2.4;
-    int center_clear_size = 72;
+    double bg_blur_sigma = 4.0;
+    int center_clear_size = 64;
     bool force_monochrome = false;
   } encoder;
 
