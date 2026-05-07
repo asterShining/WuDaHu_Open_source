@@ -283,6 +283,7 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
   cv::cvtColor(working, gray, cv::COLOR_BGR2GRAY);
   if (background_gray_f32_.empty()) {
     gray.convertTo(background_gray_f32_, CV_32F);
+    return working;
   }
 
   cv::Mat bg_u8;
@@ -323,34 +324,26 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
     cv::rectangle(center_mask, cv::Rect(x0, y0, cw, ch), cv::Scalar(255), cv::FILLED);
   }
 
-  cv::Mat blurred_gray;
-  cv::GaussianBlur(gray, blurred_gray, cv::Size(),
+  cv::Mat static_base = working.clone();
+  if (!cfg_.encoder.force_monochrome) {
+    // Match the deployment note: gray/blur static background while keeping the
+    // sight-center region and compact motion cues in color.
+    cv::Mat gray_bg;
+    cv::cvtColor(static_base, gray_bg, cv::COLOR_BGR2GRAY);
+    cv::cvtColor(gray_bg, static_base, cv::COLOR_GRAY2BGR);
+  }
+
+  cv::Mat blurred;
+  cv::GaussianBlur(static_base, blurred, cv::Size(),
                    std::max(0.0, cfg_.encoder.bg_blur_sigma),
                    std::max(0.0, cfg_.encoder.bg_blur_sigma));
 
-  cv::Mat blurred;
-  cv::cvtColor(blurred_gray, blurred, cv::COLOR_GRAY2BGR);
-
-  cv::Mat sharp_gray;
-  cv::cvtColor(gray, sharp_gray, cv::COLOR_GRAY2BGR);
-
   cv::Mat focused = blurred.clone();
   cv::Mat color_mask = center_mask.clone();
+  cv::Mat trail_mask = cv::Mat::zeros(motion_mask.size(), CV_8UC1);
   if (!suppress_trail) {
-    sharp_gray.copyTo(focused, motion_mask);
-  }
-  if (!cfg_.encoder.force_monochrome && !suppress_trail) {
-    // Keep chroma only for compact high-saturation motion cues. Broad motion
-    // regions stay grayscale so H.264 spends bits on shape instead of color blocks.
-    cv::Mat hsv;
-    cv::cvtColor(working, hsv, cv::COLOR_BGR2HSV);
-    std::vector<cv::Mat> hsv_channels;
-    cv::split(hsv, hsv_channels);
-
-    cv::Mat saturated_mask;
-    cv::threshold(hsv_channels[1], saturated_mask, 58, 255, cv::THRESH_BINARY);
-    cv::bitwise_and(saturated_mask, motion_mask, saturated_mask);
-    cv::bitwise_or(color_mask, saturated_mask, color_mask);
+    trail_mask = motion_mask.clone();
+    cv::bitwise_or(color_mask, motion_mask, color_mask);
   }
   working.copyTo(focused, color_mask);
   if (static_out) focused.copyTo(*static_out);
@@ -358,25 +351,19 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
   // Motion trail
   if (cfg_.encoder.motion_trail_frames > 0) {
     motion_mask_history_.push_back(motion_mask.clone());
-    trail_frame_history_.push_back(sharp_gray.clone());
+    trail_frame_history_.push_back(working.clone());
     size_t max_hist = static_cast<size_t>(cfg_.encoder.motion_trail_frames + 1);
     while (motion_mask_history_.size() > max_hist) motion_mask_history_.pop_front();
     while (trail_frame_history_.size() > max_hist) trail_frame_history_.pop_front();
 
     size_t hist_size = motion_mask_history_.size();
     if (!suppress_trail && hist_size > 1 && hist_size == trail_frame_history_.size()) {
-      cv::Mat trail_mask = motion_mask.clone();
-      cv::Mat trail_img = sharp_gray.clone();
+      cv::Mat trail_img = working.clone();
       for (size_t i = 0; i < hist_size - 1; ++i) {
         cv::bitwise_or(trail_mask, motion_mask_history_[i], trail_mask);
         cv::max(trail_img, trail_frame_history_[i], trail_img);
       }
-
-      cv::Mat outside_center;
-      cv::bitwise_not(center_mask, outside_center);
-      cv::bitwise_and(trail_mask, outside_center, trail_mask);
       trail_img.copyTo(focused, trail_mask);
-      working.copyTo(focused, color_mask);
     }
   } else {
     motion_mask_history_.clear();
