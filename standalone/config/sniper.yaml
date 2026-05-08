@@ -30,7 +30,7 @@ encoder:
   center_color_min_saturation: 60
   center_color_min_value: 45
   center_color_morph_px: 0
-  force_monochrome: false
+  force_monochrome: true
 
 serial:
   port: "/dev/serial/by-id/usb-YueLuEmbedded_Vision_Comm_port_2078376B5948-if00"
