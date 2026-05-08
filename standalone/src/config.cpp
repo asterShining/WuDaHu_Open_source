@@ -65,6 +65,11 @@ Config Config::load(int argc, char** argv) {
         if (n["center_color_min_saturation"]) cfg.encoder.center_color_min_saturation = n["center_color_min_saturation"].as<int>();
         if (n["center_color_min_value"]) cfg.encoder.center_color_min_value = n["center_color_min_value"].as<int>();
         if (n["center_color_morph_px"]) cfg.encoder.center_color_morph_px = n["center_color_morph_px"].as<int>();
+        if (n["center_color_temporal_window"]) cfg.encoder.center_color_temporal_window = n["center_color_temporal_window"].as<int>();
+        if (n["center_color_persist_frames"]) cfg.encoder.center_color_persist_frames = n["center_color_persist_frames"].as<int>();
+        if (n["motion_adaptive_smooth_enable"]) cfg.encoder.motion_adaptive_smooth_enable = n["motion_adaptive_smooth_enable"].as<bool>();
+        if (n["motion_adaptive_smooth_sigma"]) cfg.encoder.motion_adaptive_smooth_sigma = n["motion_adaptive_smooth_sigma"].as<double>();
+        if (n["motion_adaptive_ratio_threshold"]) cfg.encoder.motion_adaptive_ratio_threshold = n["motion_adaptive_ratio_threshold"].as<double>();
         if (n["force_monochrome"]) cfg.encoder.force_monochrome = n["force_monochrome"].as<bool>();
       }
 
@@ -126,6 +131,11 @@ Config Config::load(int argc, char** argv) {
     else if (key == "encoder.center_color_min_saturation") cfg.encoder.center_color_min_saturation = std::stoi(val);
     else if (key == "encoder.center_color_min_value") cfg.encoder.center_color_min_value = std::stoi(val);
     else if (key == "encoder.center_color_morph_px") cfg.encoder.center_color_morph_px = std::stoi(val);
+    else if (key == "encoder.center_color_temporal_window") cfg.encoder.center_color_temporal_window = std::stoi(val);
+    else if (key == "encoder.center_color_persist_frames") cfg.encoder.center_color_persist_frames = std::stoi(val);
+    else if (key == "encoder.motion_adaptive_smooth_enable") cfg.encoder.motion_adaptive_smooth_enable = (val == "true" || val == "1");
+    else if (key == "encoder.motion_adaptive_smooth_sigma") cfg.encoder.motion_adaptive_smooth_sigma = std::stod(val);
+    else if (key == "encoder.motion_adaptive_ratio_threshold") cfg.encoder.motion_adaptive_ratio_threshold = std::stod(val);
     else if (key == "encoder.center_smooth_sigma") cfg.encoder.center_smooth_sigma = std::stod(val);
     else if (key == "encoder.force_monochrome") cfg.encoder.force_monochrome = (val == "true" || val == "1");
     else if (key == "serial.port") cfg.serial.port = val;
@@ -178,6 +188,12 @@ void Config::validate() {
   clamp(encoder.center_color_min_saturation, 0, 255, "center_color_min_saturation");
   clamp(encoder.center_color_min_value, 0, 255, "center_color_min_value");
   clamp(encoder.center_color_morph_px, 0, 6, "center_color_morph_px");
+  clamp(encoder.center_color_temporal_window, 1, 15, "center_color_temporal_window");
+  clamp(encoder.center_color_persist_frames, 0, 30, "center_color_persist_frames");
+  if (encoder.motion_adaptive_smooth_sigma < 0.0) encoder.motion_adaptive_smooth_sigma = 0.0;
+  if (encoder.motion_adaptive_smooth_sigma > 5.0) encoder.motion_adaptive_smooth_sigma = 5.0;
+  if (encoder.motion_adaptive_ratio_threshold < 0.0) encoder.motion_adaptive_ratio_threshold = 0.0;
+  if (encoder.motion_adaptive_ratio_threshold > 1.0) encoder.motion_adaptive_ratio_threshold = 1.0;
   if (camera.exposure_time < 1000.0) camera.exposure_time = 1000.0;
   if (camera.gamma < 0.1) camera.gamma = 0.1;
   if (camera.gamma > 4.0) camera.gamma = 4.0;

@@ -74,4 +74,6 @@ class Pipeline {
   cv::Mat motion_dilate_kernel_;
   std::deque<cv::Mat> motion_mask_history_;
   std::deque<cv::Mat> trail_frame_history_;
+  std::deque<cv::Mat> raw_color_mask_history_;
+  cv::Mat active_color_mask_;
 };

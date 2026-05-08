@@ -36,6 +36,11 @@ struct Config {
     int center_color_min_saturation = 60;
     int center_color_min_value = 45;
     int center_color_morph_px = 1;
+    int center_color_temporal_window = 2;
+    int center_color_persist_frames = 2;
+    bool motion_adaptive_smooth_enable = false;
+    double motion_adaptive_smooth_sigma = 1.5;
+    double motion_adaptive_ratio_threshold = 0.10;
     bool force_monochrome = false;
   } encoder;
 

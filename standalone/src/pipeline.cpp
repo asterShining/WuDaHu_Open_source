@@ -320,15 +320,28 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
     cv::bitwise_or(color_mask, motion_mask, color_mask);
   }
   working.copyTo(focused, color_mask);
+  // Motion-adaptive center smoothing: increase blur during high camera motion
+  // to reduce spatial complexity that the encoder struggles with at low bitrates.
+  double effective_center_smooth_sigma = cfg_.encoder.center_smooth_sigma;
+  if (cfg_.encoder.motion_adaptive_smooth_enable &&
+      motion_ratio >= cfg_.encoder.motion_adaptive_ratio_threshold) {
+    double adapt_factor = std::min(1.0,
+        (motion_ratio - cfg_.encoder.motion_adaptive_ratio_threshold) /
+        (1.0 - cfg_.encoder.motion_adaptive_ratio_threshold));
+    effective_center_smooth_sigma = cfg_.encoder.center_smooth_sigma +
+        (cfg_.encoder.motion_adaptive_smooth_sigma - cfg_.encoder.center_smooth_sigma) * adapt_factor;
+    effective_center_smooth_sigma = std::max(0.01, effective_center_smooth_sigma);
+  }
+
   const bool has_center_mask = cv::countNonZero(center_mask) > 0;
   if (has_center_mask) {
     if (cfg_.encoder.center_color_gate) {
       cv::Mat center_base = static_base;
       cv::Mat center_smoothed;
-      if (cfg_.encoder.center_smooth_sigma > 0.01) {
+      if (effective_center_smooth_sigma > 0.01) {
         cv::GaussianBlur(static_base, center_smoothed, cv::Size(),
-                         cfg_.encoder.center_smooth_sigma,
-                         cfg_.encoder.center_smooth_sigma);
+                         effective_center_smooth_sigma,
+                         effective_center_smooth_sigma);
         center_base = center_smoothed;
       }
       center_base.copyTo(focused, center_mask);
@@ -355,14 +368,52 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
         cv::bitwise_or(center_rgb_mask, blue, center_rgb_mask);
         cv::bitwise_and(center_rgb_mask, center_mask, center_rgb_mask);
 
+        // Temporal color mask filtering: require consensus across consecutive
+        // frames to suppress HSV-detection flicker that wastes H.264 bitrate.
+        const int tw = std::max(1, cfg_.encoder.center_color_temporal_window);
+        const int pf = std::max(0, cfg_.encoder.center_color_persist_frames);
+        const size_t max_history = static_cast<size_t>(std::max(tw, pf) + 1);
+
+        raw_color_mask_history_.push_back(center_rgb_mask.clone());
+        while (raw_color_mask_history_.size() > max_history)
+          raw_color_mask_history_.pop_front();
+
+        cv::Mat filtered_color_mask;
+        if (tw <= 1 && pf <= 0) {
+          filtered_color_mask = center_rgb_mask;
+        } else {
+          size_t hist_size = raw_color_mask_history_.size();
+          if (hist_size >= static_cast<size_t>(tw)) {
+            size_t start = hist_size - static_cast<size_t>(tw);
+            cv::Mat consensus;
+            raw_color_mask_history_[start].copyTo(consensus);
+            for (size_t i = start + 1; i < hist_size; i++)
+              cv::bitwise_and(consensus, raw_color_mask_history_[i], consensus);
+            filtered_color_mask = consensus;
+
+            if (pf > 0 && !active_color_mask_.empty()) {
+              cv::Mat recent_any = cv::Mat::zeros(center_rgb_mask.size(), CV_8UC1);
+              size_t pf_start = (hist_size > static_cast<size_t>(pf)) ? (hist_size - static_cast<size_t>(pf)) : 0;
+              for (size_t i = pf_start; i < hist_size; i++)
+                cv::bitwise_or(recent_any, raw_color_mask_history_[i], recent_any);
+              cv::Mat persisted;
+              cv::bitwise_and(active_color_mask_, recent_any, persisted);
+              cv::bitwise_or(filtered_color_mask, persisted, filtered_color_mask);
+            }
+          } else {
+            filtered_color_mask = center_rgb_mask;
+          }
+        }
+        active_color_mask_ = filtered_color_mask;
+
         const int morph_px = std::clamp(cfg_.encoder.center_color_morph_px, 0, 6);
-        if (morph_px > 0 && cv::countNonZero(center_rgb_mask) > 0) {
+        if (morph_px > 0 && cv::countNonZero(filtered_color_mask) > 0) {
           int k = 2 * morph_px + 1;
           cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(k, k));
-          cv::dilate(center_rgb_mask, center_rgb_mask, kernel);
-          cv::bitwise_and(center_rgb_mask, center_mask, center_rgb_mask);
+          cv::morphologyEx(filtered_color_mask, filtered_color_mask, cv::MORPH_CLOSE, kernel);
+          cv::bitwise_and(filtered_color_mask, center_mask, filtered_color_mask);
         }
-        working.copyTo(focused, center_rgb_mask);
+        working.copyTo(focused, filtered_color_mask);
       }
     } else if (cfg_.encoder.center_smooth_sigma > 0.01) {
       // Keep the sight-center visually stable: a light denoise pass costs less bitrate
