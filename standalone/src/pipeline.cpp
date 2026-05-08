@@ -7,51 +7,8 @@
 #include <cctype>
 #include <chrono>
 #include <cstring>
+#include <sstream>
 #include <thread>
-
-namespace {
-
-constexpr size_t kH264MaxPendingBytes = 65536;
-constexpr int kH264NalNonIDR = 1;
-constexpr int kH264NalIDR = 5;
-constexpr int kH264NalSPS = 7;
-constexpr int kH264NalPPS = 8;
-
-int find_annexb_start_code(const std::vector<uint8_t>& data, size_t offset) {
-  if (data.size() < 3 || offset >= data.size()) return -1;
-  for (size_t i = offset; i + 3 <= data.size(); ++i) {
-    if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
-      return static_cast<int>(i);
-    }
-    if (i + 4 <= data.size() && data[i] == 0 && data[i + 1] == 0 &&
-        data[i + 2] == 0 && data[i + 3] == 1) {
-      return static_cast<int>(i);
-    }
-  }
-  return -1;
-}
-
-size_t annexb_start_code_len(const std::vector<uint8_t>& data, size_t pos) {
-  if (pos + 4 <= data.size() && data[pos] == 0 && data[pos + 1] == 0 &&
-      data[pos + 2] == 0 && data[pos + 3] == 1) {
-    return 4;
-  }
-  return 3;
-}
-
-int h264_nal_type(const std::vector<uint8_t>& nal) {
-  int start = find_annexb_start_code(nal, 0);
-  if (start < 0) return -1;
-  size_t header = static_cast<size_t>(start) + annexb_start_code_len(nal, static_cast<size_t>(start));
-  if (header >= nal.size()) return -1;
-  return nal[header] & 0x1F;
-}
-
-bool h264_is_vcl(int nal_type) {
-  return nal_type == kH264NalNonIDR || nal_type == kH264NalIDR;
-}
-
-}  // namespace
 
 static int64_t now_ns() {
   struct timespec ts;
@@ -161,8 +118,11 @@ void Pipeline::init_gstreamer() {
   // Keep the "low bitrate" lane slightly wider in the real hardware path so that
   // 88-100kbps presets still get the more recovery-friendly encoder knobs.
   const bool low_bitrate = (cfg_.encoder.target_bitrate <= 104);
-  // Use a short GOP so that the client can recover quickly after any dropped 0x0310 blocks.
-  const int key_int_max = std::max(1, (cfg_.encoder.output_fps + 1) / 2);
+  // Use independent frames for the fragile low-rate link when requested; this
+  // costs quality, but damaged chunks stop at the current frame instead of
+  // poisoning the center view for multiple frames.
+  const int key_int_max = cfg_.encoder.intra_only ? 1 : std::max(1, cfg_.encoder.keyframe_interval);
+  const int h264_slices = std::clamp(cfg_.encoder.h264_slices, 1, 16);
   const int default_speed = low_bitrate ? 9 : 3;
   int speed_preset = default_speed;
 
@@ -187,6 +147,16 @@ void Pipeline::init_gstreamer() {
     }
   }
 
+  std::ostringstream option_stream;
+  option_stream << "repeat-headers=1:scenecut=0:ref=1:force-cfr=1:slices=" << h264_slices;
+  if (cfg_.encoder.slice_max_bytes > 0) {
+    option_stream << ":slice-max-size=" << cfg_.encoder.slice_max_bytes;
+  }
+  if (cfg_.encoder.intra_only) {
+    option_stream << ":keyint=1:min-keyint=1";
+  }
+  const std::string x264_options = option_stream.str();
+
   if (low_bitrate) {
     g_object_set(G_OBJECT(encoder),
         "bitrate", cfg_.encoder.target_bitrate,
@@ -194,9 +164,9 @@ void Pipeline::init_gstreamer() {
         "tune", 0x00000004, "byte-stream", TRUE,
         "key-int-max", key_int_max, "bframes", 0,
         "rc-lookahead", 0, "sync-lookahead", 0,
-        "sliced-threads", TRUE, "ref", 1, "aud", TRUE,
+        "sliced-threads", h264_slices > 1, "ref", 1, "aud", TRUE,
         "vbv-buf-capacity", 120,
-        "option-string", "repeat-headers=1:scenecut=0:force-cfr=1:slices=4",
+        "option-string", x264_options.c_str(),
         "pass", 0, nullptr);
   } else {
     g_object_set(G_OBJECT(encoder),
@@ -205,8 +175,8 @@ void Pipeline::init_gstreamer() {
         "tune", 0x00000004, "byte-stream", TRUE,
         "key-int-max", key_int_max, "bframes", 0,
         "rc-lookahead", 0, "sync-lookahead", 0,
-        "sliced-threads", TRUE, "aud", TRUE,
-        "option-string", "repeat-headers=1:scenecut=0:ref=1:force-cfr=1",
+        "sliced-threads", h264_slices > 1, "aud", TRUE,
+        "option-string", x264_options.c_str(),
         "pass", 0, nullptr);
   }
 
@@ -241,7 +211,9 @@ void Pipeline::init_gstreamer() {
   }
 
   bus_ = gst_element_get_bus(pipeline_);
-  LOG_INFO("GStreamer encoder ready (%s mode)", low_bitrate ? "low-bitrate" : "low-latency");
+  LOG_INFO("GStreamer encoder ready (%s mode, keyint=%d, slices=%d, slice_max=%d, options=%s)",
+           low_bitrate ? "low-bitrate" : "low-latency", key_int_max, h264_slices,
+           cfg_.encoder.slice_max_bytes, x264_options.c_str());
 }
 
 void Pipeline::shutdown_gstreamer() {
@@ -420,7 +392,10 @@ void Pipeline::pull_and_transmit() {
     if (buffer) {
       GstMapInfo map;
       if (gst_buffer_map(buffer, &map, GST_MAP_READ)) {
-        append_h264_stream(map.data, map.size);
+        // h264parse is configured for alignment=au, so each appsink sample is
+        // already one access unit. Re-splitting by NAL holds the final slice
+        // until the next frame and adds visible custom-source latency.
+        stream_buf_.append(map.data, map.size);
         gst_buffer_unmap(buffer, &map);
       }
     }
@@ -514,73 +489,6 @@ void Pipeline::pull_and_transmit() {
              window_kb, static_cast<double>(window_limit_bytes) / 1000.0,
              avg_kb_s, stream_buf_.size(), static_cast<unsigned long>(dropped_bytes_));
     last_telemetry_ns_ = t;
-  }
-}
-
-void Pipeline::append_h264_stream(const uint8_t* data, size_t len) {
-  if (!data || len == 0) return;
-
-  h264_pending_bytes_.insert(h264_pending_bytes_.end(), data, data + len);
-  while (true) {
-    int first_start = find_annexb_start_code(h264_pending_bytes_, 0);
-    if (first_start < 0) {
-      if (h264_pending_bytes_.size() > 4) {
-        h264_pending_bytes_.erase(h264_pending_bytes_.begin(),
-                                  h264_pending_bytes_.end() - 4);
-      }
-      return;
-    }
-    if (first_start > 0) {
-      h264_pending_bytes_.erase(h264_pending_bytes_.begin(),
-                                h264_pending_bytes_.begin() + first_start);
-    }
-
-    size_t first_len = annexb_start_code_len(h264_pending_bytes_, 0);
-    int second_start = find_annexb_start_code(h264_pending_bytes_, first_len);
-    if (second_start < 0) {
-      if (h264_pending_bytes_.size() > kH264MaxPendingBytes) {
-        LOG_WARN("H.264 pending NAL too large (%zuB), dropping partial data",
-                 h264_pending_bytes_.size());
-        h264_pending_bytes_.clear();
-      }
-      return;
-    }
-
-    std::vector<uint8_t> nal(h264_pending_bytes_.begin(),
-                             h264_pending_bytes_.begin() + second_start);
-    h264_pending_bytes_.erase(h264_pending_bytes_.begin(),
-                              h264_pending_bytes_.begin() + second_start);
-    append_h264_nal_to_stream(nal);
-  }
-}
-
-void Pipeline::append_h264_nal_to_stream(const std::vector<uint8_t>& nal) {
-  if (nal.empty()) return;
-
-  int nal_type = h264_nal_type(nal);
-  if (nal_type == kH264NalSPS) {
-    cached_h264_sps_ = nal;
-    h264_au_has_sps_ = true;
-  } else if (nal_type == kH264NalPPS) {
-    cached_h264_pps_ = nal;
-    h264_au_has_pps_ = true;
-  } else if (nal_type == kH264NalIDR) {
-    if ((!h264_au_has_sps_ || !h264_au_has_pps_) &&
-        !cached_h264_sps_.empty() && !cached_h264_pps_.empty()) {
-      stream_buf_.append(cached_h264_sps_.data(), cached_h264_sps_.size());
-      stream_buf_.append(cached_h264_pps_.data(), cached_h264_pps_.size());
-      repeated_h264_headers_++;
-      if (repeated_h264_headers_ <= 3 || repeated_h264_headers_ % 60 == 0) {
-        LOG_INFO("Repeated cached SPS/PPS before IDR (count=%lu)",
-                 static_cast<unsigned long>(repeated_h264_headers_));
-      }
-    }
-  }
-
-  stream_buf_.append(nal.data(), nal.size());
-  if (h264_is_vcl(nal_type)) {
-    h264_au_has_sps_ = false;
-    h264_au_has_pps_ = false;
   }
 }
 

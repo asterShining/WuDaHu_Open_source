@@ -12,16 +12,20 @@ encoder:
   output_fps: 15
   target_bitrate: 100
   x264_preset: "veryslow"
+  intra_only: false
+  keyframe_interval: 8
+  h264_slices: 1
+  slice_max_bytes: 0
   static_simplify: true
   motion_threshold: 28
   motion_erode_px: 2
   motion_dilate_px: 1
-  motion_trail_frames: 3
+  motion_trail_frames: 2
   trail_disable_motion_ratio: 0.06
   bg_update_alpha: 0.010
   bg_blur_sigma: 4.0
-  center_clear_size: 112
-  center_smooth_sigma: 0.8
+  center_clear_size: 96
+  center_smooth_sigma: 0.6
   force_monochrome: false
 
 serial:

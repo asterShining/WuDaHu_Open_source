@@ -15,9 +15,13 @@ struct Config {
   struct Encoder {
     int crop_size = 800;
     int output_size = 192;
-    int output_fps = 18;
-    int target_bitrate = 112;
-    std::string x264_preset = "medium";
+    int output_fps = 12;
+    int target_bitrate = 96;
+    std::string x264_preset = "veryslow";
+    bool intra_only = true;
+    int keyframe_interval = 15;
+    int h264_slices = 8;
+    int slice_max_bytes = 240;
     bool static_simplify = true;
     int motion_threshold = 20;
     int motion_erode_px = 2;
@@ -26,8 +30,8 @@ struct Config {
     double trail_disable_motion_ratio = 0.06;
     double bg_update_alpha = 0.006;
     double bg_blur_sigma = 2.4;
-    int center_clear_size = 72;
-    double center_smooth_sigma = 0.8;
+    int center_clear_size = 96;
+    double center_smooth_sigma = 0.6;
     bool force_monochrome = false;
   } encoder;
 
