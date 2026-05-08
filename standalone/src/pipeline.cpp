@@ -155,6 +155,10 @@ void Pipeline::init_gstreamer() {
   if (cfg_.encoder.intra_only) {
     option_stream << ":keyint=1:min-keyint=1";
   }
+  // AQ mode=2 (auto-variance): steer bits to complex center region,
+  // away from flat grayscale background — critical at 88kbps.
+  // Trellis=2: full-frame RD-optimized quantization, reduces blocking artifacts.
+  option_stream << ":aq-mode=2:aq-strength=1.2:trellis=2";
   const std::string x264_options = option_stream.str();
 
   if (low_bitrate) {
@@ -350,8 +354,10 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
         cv::Mat hsv;
         cv::cvtColor(working, hsv, cv::COLOR_BGR2HSV);
 
-        const int min_s = std::clamp(cfg_.encoder.center_color_min_saturation, 0, 255);
         const int min_v = std::clamp(cfg_.encoder.center_color_min_value, 0, 255);
+        const int red_min_s = std::clamp(cfg_.encoder.center_color_red_min_saturation, 0, 255);
+        const int grn_min_s = std::clamp(cfg_.encoder.center_color_green_min_saturation, 0, 255);
+        const int blu_min_s = std::clamp(cfg_.encoder.center_color_blue_min_saturation, 0, 255);
         cv::Mat red_low;
         cv::Mat red_high;
         cv::Mat green;
@@ -359,10 +365,10 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
         cv::Mat red;
         cv::Mat center_rgb_mask;
 
-        cv::inRange(hsv, cv::Scalar(0, min_s, min_v), cv::Scalar(10, 255, 255), red_low);
-        cv::inRange(hsv, cv::Scalar(170, min_s, min_v), cv::Scalar(180, 255, 255), red_high);
-        cv::inRange(hsv, cv::Scalar(35, min_s, min_v), cv::Scalar(90, 255, 255), green);
-        cv::inRange(hsv, cv::Scalar(95, min_s, min_v), cv::Scalar(135, 255, 255), blue);
+        cv::inRange(hsv, cv::Scalar(0, red_min_s, min_v), cv::Scalar(10, 255, 255), red_low);
+        cv::inRange(hsv, cv::Scalar(170, red_min_s, min_v), cv::Scalar(180, 255, 255), red_high);
+        cv::inRange(hsv, cv::Scalar(35, grn_min_s, min_v), cv::Scalar(90, 255, 255), green);
+        cv::inRange(hsv, cv::Scalar(95, blu_min_s, min_v), cv::Scalar(135, 255, 255), blue);
         cv::bitwise_or(red_low, red_high, red);
         cv::bitwise_or(red, green, center_rgb_mask);
         cv::bitwise_or(center_rgb_mask, blue, center_rgb_mask);

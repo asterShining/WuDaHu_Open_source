@@ -64,6 +64,9 @@ Config Config::load(int argc, char** argv) {
         if (n["center_color_gate"]) cfg.encoder.center_color_gate = n["center_color_gate"].as<bool>();
         if (n["center_color_min_saturation"]) cfg.encoder.center_color_min_saturation = n["center_color_min_saturation"].as<int>();
         if (n["center_color_min_value"]) cfg.encoder.center_color_min_value = n["center_color_min_value"].as<int>();
+        if (n["center_color_red_min_saturation"]) cfg.encoder.center_color_red_min_saturation = n["center_color_red_min_saturation"].as<int>();
+        if (n["center_color_green_min_saturation"]) cfg.encoder.center_color_green_min_saturation = n["center_color_green_min_saturation"].as<int>();
+        if (n["center_color_blue_min_saturation"]) cfg.encoder.center_color_blue_min_saturation = n["center_color_blue_min_saturation"].as<int>();
         if (n["center_color_morph_px"]) cfg.encoder.center_color_morph_px = n["center_color_morph_px"].as<int>();
         if (n["center_color_temporal_window"]) cfg.encoder.center_color_temporal_window = n["center_color_temporal_window"].as<int>();
         if (n["center_color_persist_frames"]) cfg.encoder.center_color_persist_frames = n["center_color_persist_frames"].as<int>();
@@ -130,6 +133,9 @@ Config Config::load(int argc, char** argv) {
     else if (key == "encoder.center_color_gate") cfg.encoder.center_color_gate = (val == "true" || val == "1");
     else if (key == "encoder.center_color_min_saturation") cfg.encoder.center_color_min_saturation = std::stoi(val);
     else if (key == "encoder.center_color_min_value") cfg.encoder.center_color_min_value = std::stoi(val);
+    else if (key == "encoder.center_color_red_min_saturation") cfg.encoder.center_color_red_min_saturation = std::stoi(val);
+    else if (key == "encoder.center_color_green_min_saturation") cfg.encoder.center_color_green_min_saturation = std::stoi(val);
+    else if (key == "encoder.center_color_blue_min_saturation") cfg.encoder.center_color_blue_min_saturation = std::stoi(val);
     else if (key == "encoder.center_color_morph_px") cfg.encoder.center_color_morph_px = std::stoi(val);
     else if (key == "encoder.center_color_temporal_window") cfg.encoder.center_color_temporal_window = std::stoi(val);
     else if (key == "encoder.center_color_persist_frames") cfg.encoder.center_color_persist_frames = std::stoi(val);
@@ -187,6 +193,9 @@ void Config::validate() {
   clamp(encoder.motion_dilate_px, 0, 20, "motion_dilate_px");
   clamp(encoder.center_color_min_saturation, 0, 255, "center_color_min_saturation");
   clamp(encoder.center_color_min_value, 0, 255, "center_color_min_value");
+  clamp(encoder.center_color_red_min_saturation, 0, 255, "center_color_red_min_saturation");
+  clamp(encoder.center_color_green_min_saturation, 0, 255, "center_color_green_min_saturation");
+  clamp(encoder.center_color_blue_min_saturation, 0, 255, "center_color_blue_min_saturation");
   clamp(encoder.center_color_morph_px, 0, 6, "center_color_morph_px");
   clamp(encoder.center_color_temporal_window, 1, 15, "center_color_temporal_window");
   clamp(encoder.center_color_persist_frames, 0, 30, "center_color_persist_frames");

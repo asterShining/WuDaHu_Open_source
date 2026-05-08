@@ -35,6 +35,9 @@ struct Config {
     bool center_color_gate = true;
     int center_color_min_saturation = 60;
     int center_color_min_value = 45;
+    int center_color_red_min_saturation = 78;
+    int center_color_green_min_saturation = 65;
+    int center_color_blue_min_saturation = 78;
     int center_color_morph_px = 1;
     int center_color_temporal_window = 2;
     int center_color_persist_frames = 2;
