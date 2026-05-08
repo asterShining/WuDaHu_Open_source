@@ -255,7 +255,6 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
   cv::cvtColor(working, gray, cv::COLOR_BGR2GRAY);
   if (background_gray_f32_.empty()) {
     gray.convertTo(background_gray_f32_, CV_32F);
-    return working;
   }
 
   cv::Mat bg_u8;
@@ -311,21 +310,73 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
                    std::max(0.0, cfg_.encoder.bg_blur_sigma));
 
   cv::Mat focused = blurred.clone();
-  cv::Mat color_mask = center_mask.clone();
   cv::Mat trail_mask = cv::Mat::zeros(motion_mask.size(), CV_8UC1);
-  if (!suppress_trail) {
-    trail_mask = motion_mask.clone();
-    cv::bitwise_or(color_mask, motion_mask, color_mask);
-  }
-  working.copyTo(focused, color_mask);
-  if (cfg_.encoder.center_smooth_sigma > 0.01 && cv::countNonZero(center_mask) > 0) {
-    // Keep the sight-center visually stable: a light denoise pass costs less bitrate
-    // than sharp sensor noise, so H.264 is less likely to produce obvious center blocks.
-    cv::Mat center_smoothed;
-    cv::GaussianBlur(working, center_smoothed, cv::Size(),
-                     cfg_.encoder.center_smooth_sigma,
-                     cfg_.encoder.center_smooth_sigma);
-    center_smoothed.copyTo(focused, center_mask);
+  const bool has_center_mask = cv::countNonZero(center_mask) > 0;
+
+  if (cfg_.encoder.center_color_gate) {
+    if (has_center_mask) {
+      cv::Mat center_base = static_base;
+      cv::Mat center_smoothed;
+      if (cfg_.encoder.center_smooth_sigma > 0.01) {
+        // Denoise the sight center in grayscale; only verified color pixels below
+        // are allowed to spend chroma bitrate.
+        cv::GaussianBlur(static_base, center_smoothed, cv::Size(),
+                         cfg_.encoder.center_smooth_sigma,
+                         cfg_.encoder.center_smooth_sigma);
+        center_base = center_smoothed;
+      }
+      center_base.copyTo(focused, center_mask);
+
+      if (!cfg_.encoder.force_monochrome) {
+        cv::Mat hsv;
+        cv::cvtColor(working, hsv, cv::COLOR_BGR2HSV);
+
+        const int min_s = std::clamp(cfg_.encoder.center_color_min_saturation, 0, 255);
+        const int min_v = std::clamp(cfg_.encoder.center_color_min_value, 0, 255);
+        cv::Mat red_low;
+        cv::Mat red_high;
+        cv::Mat green;
+        cv::Mat blue;
+        cv::Mat red;
+        cv::Mat center_rgb_mask;
+
+        cv::inRange(hsv, cv::Scalar(0, min_s, min_v), cv::Scalar(10, 255, 255), red_low);
+        cv::inRange(hsv, cv::Scalar(170, min_s, min_v), cv::Scalar(180, 255, 255), red_high);
+        cv::inRange(hsv, cv::Scalar(35, min_s, min_v), cv::Scalar(90, 255, 255), green);
+        cv::inRange(hsv, cv::Scalar(95, min_s, min_v), cv::Scalar(135, 255, 255), blue);
+        cv::bitwise_or(red_low, red_high, red);
+        cv::bitwise_or(red, green, center_rgb_mask);
+        cv::bitwise_or(center_rgb_mask, blue, center_rgb_mask);
+        cv::bitwise_and(center_rgb_mask, center_mask, center_rgb_mask);
+
+        const int morph_px = std::clamp(cfg_.encoder.center_color_morph_px, 0, 6);
+        if (morph_px > 0 && cv::countNonZero(center_rgb_mask) > 0) {
+          int k = 2 * morph_px + 1;
+          cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(k, k));
+          cv::morphologyEx(center_rgb_mask, center_rgb_mask, cv::MORPH_OPEN, kernel);
+          cv::dilate(center_rgb_mask, center_rgb_mask, kernel);
+          cv::bitwise_and(center_rgb_mask, center_mask, center_rgb_mask);
+        }
+
+        working.copyTo(focused, center_rgb_mask);
+      }
+    }
+  } else {
+    cv::Mat color_mask = center_mask.clone();
+    if (!suppress_trail) {
+      trail_mask = motion_mask.clone();
+      cv::bitwise_or(color_mask, motion_mask, color_mask);
+    }
+    working.copyTo(focused, color_mask);
+    if (cfg_.encoder.center_smooth_sigma > 0.01 && has_center_mask) {
+      // Keep the sight-center visually stable: a light denoise pass costs less bitrate
+      // than sharp sensor noise, so H.264 is less likely to produce obvious center blocks.
+      cv::Mat center_smoothed;
+      cv::GaussianBlur(working, center_smoothed, cv::Size(),
+                       cfg_.encoder.center_smooth_sigma,
+                       cfg_.encoder.center_smooth_sigma);
+      center_smoothed.copyTo(focused, center_mask);
+    }
   }
   if (static_out) focused.copyTo(*static_out);
 
@@ -338,7 +389,8 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
     while (trail_frame_history_.size() > max_hist) trail_frame_history_.pop_front();
 
     size_t hist_size = motion_mask_history_.size();
-    if (!suppress_trail && hist_size > 1 && hist_size == trail_frame_history_.size()) {
+    if (!cfg_.encoder.center_color_gate && !suppress_trail &&
+        hist_size > 1 && hist_size == trail_frame_history_.size()) {
       cv::Mat trail_img = working.clone();
       for (size_t i = 0; i < hist_size - 1; ++i) {
         cv::bitwise_or(trail_mask, motion_mask_history_[i], trail_mask);
