@@ -20,7 +20,8 @@ encoder:
   trail_disable_motion_ratio: 0.06
   bg_update_alpha: 0.010
   bg_blur_sigma: 4.0
-  center_clear_size: 128
+  center_clear_size: 112
+  center_smooth_sigma: 0.8
   force_monochrome: false
 
 serial:

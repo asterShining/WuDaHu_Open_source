@@ -27,6 +27,7 @@ struct Config {
     double bg_update_alpha = 0.006;
     double bg_blur_sigma = 2.4;
     int center_clear_size = 72;
+    double center_smooth_sigma = 0.8;
     bool force_monochrome = false;
   } encoder;
 

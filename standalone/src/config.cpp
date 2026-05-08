@@ -55,6 +55,7 @@ Config Config::load(int argc, char** argv) {
         if (n["bg_update_alpha"]) cfg.encoder.bg_update_alpha = n["bg_update_alpha"].as<double>();
         if (n["bg_blur_sigma"]) cfg.encoder.bg_blur_sigma = n["bg_blur_sigma"].as<double>();
         if (n["center_clear_size"]) cfg.encoder.center_clear_size = n["center_clear_size"].as<int>();
+        if (n["center_smooth_sigma"]) cfg.encoder.center_smooth_sigma = n["center_smooth_sigma"].as<double>();
         if (n["force_monochrome"]) cfg.encoder.force_monochrome = n["force_monochrome"].as<bool>();
       }
 
@@ -108,6 +109,7 @@ Config Config::load(int argc, char** argv) {
     else if (key == "encoder.target_bitrate") cfg.encoder.target_bitrate = std::stoi(val);
     else if (key == "encoder.x264_preset") cfg.encoder.x264_preset = val;
     else if (key == "encoder.static_simplify") cfg.encoder.static_simplify = (val == "true" || val == "1");
+    else if (key == "encoder.center_smooth_sigma") cfg.encoder.center_smooth_sigma = std::stod(val);
     else if (key == "encoder.force_monochrome") cfg.encoder.force_monochrome = (val == "true" || val == "1");
     else if (key == "serial.port") cfg.serial.port = val;
     else if (key == "serial.baud_rate") cfg.serial.baud_rate = std::stoi(val);
@@ -162,6 +164,8 @@ void Config::validate() {
 
   if (encoder.trail_disable_motion_ratio < 0.0) encoder.trail_disable_motion_ratio = 0.0;
   if (encoder.trail_disable_motion_ratio > 1.0) encoder.trail_disable_motion_ratio = 1.0;
+  if (encoder.center_smooth_sigma < 0.0) encoder.center_smooth_sigma = 0.0;
+  if (encoder.center_smooth_sigma > 3.0) encoder.center_smooth_sigma = 3.0;
   if (bandwidth.limit_kbytes_per_s < 1.0) {
     LOG_WARN("bandwidth.limit_kbytes_per_s=%.2f too low, clamped to 1.0", bandwidth.limit_kbytes_per_s);
     bandwidth.limit_kbytes_per_s = 1.0;

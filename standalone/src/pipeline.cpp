@@ -159,8 +159,8 @@ void Pipeline::init_gstreamer() {
 
   // x264 configuration
   // Keep the "low bitrate" lane slightly wider in the real hardware path so that
-  // grayscale 88-96kbps presets still get the more recovery-friendly encoder knobs.
-  const bool low_bitrate = (cfg_.encoder.target_bitrate <= 96);
+  // 88-100kbps presets still get the more recovery-friendly encoder knobs.
+  const bool low_bitrate = (cfg_.encoder.target_bitrate <= 104);
   // Use a short GOP so that the client can recover quickly after any dropped 0x0310 blocks.
   const int key_int_max = std::max(1, (cfg_.encoder.output_fps + 1) / 2);
   const int default_speed = low_bitrate ? 9 : 3;
@@ -195,8 +195,8 @@ void Pipeline::init_gstreamer() {
         "key-int-max", key_int_max, "bframes", 0,
         "rc-lookahead", 0, "sync-lookahead", 0,
         "sliced-threads", TRUE, "ref", 1, "aud", TRUE,
-        "vbv-buf-capacity", 150,
-        "option-string", "repeat-headers=1:scenecut=0:force-cfr=1",
+        "vbv-buf-capacity", 120,
+        "option-string", "repeat-headers=1:scenecut=0:force-cfr=1:slices=4",
         "pass", 0, nullptr);
   } else {
     g_object_set(G_OBJECT(encoder),
@@ -346,6 +346,15 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
     cv::bitwise_or(color_mask, motion_mask, color_mask);
   }
   working.copyTo(focused, color_mask);
+  if (cfg_.encoder.center_smooth_sigma > 0.01 && cv::countNonZero(center_mask) > 0) {
+    // Keep the sight-center visually stable: a light denoise pass costs less bitrate
+    // than sharp sensor noise, so H.264 is less likely to produce obvious center blocks.
+    cv::Mat center_smoothed;
+    cv::GaussianBlur(working, center_smoothed, cv::Size(),
+                     cfg_.encoder.center_smooth_sigma,
+                     cfg_.encoder.center_smooth_sigma);
+    center_smoothed.copyTo(focused, center_mask);
+  }
   if (static_out) focused.copyTo(*static_out);
 
   // Motion trail
