@@ -32,6 +32,10 @@ struct Config {
     double bg_blur_sigma = 2.4;
     int center_clear_size = 96;
     double center_smooth_sigma = 0.6;
+    bool center_color_gate = true;
+    int center_color_min_saturation = 60;
+    int center_color_min_value = 45;
+    int center_color_morph_px = 1;
     bool force_monochrome = false;
   } encoder;
 

@@ -10,12 +10,12 @@ encoder:
   crop_size: 800
   output_size: 224
   output_fps: 15
-  target_bitrate: 100
+  target_bitrate: 84
   x264_preset: "veryslow"
   intra_only: false
-  keyframe_interval: 8
-  h264_slices: 1
-  slice_max_bytes: 0
+  keyframe_interval: 6
+  h264_slices: 4
+  slice_max_bytes: 600
   static_simplify: true
   motion_threshold: 28
   motion_erode_px: 2
@@ -26,6 +26,10 @@ encoder:
   bg_blur_sigma: 4.0
   center_clear_size: 96
   center_smooth_sigma: 0.6
+  center_color_gate: true
+  center_color_min_saturation: 60
+  center_color_min_value: 45
+  center_color_morph_px: 0
   force_monochrome: false
 
 serial:
