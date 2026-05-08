@@ -148,7 +148,7 @@ void Pipeline::init_gstreamer() {
   }
 
   std::ostringstream option_stream;
-  option_stream << "repeat-headers=1:scenecut=0:ref=1:force-cfr=1:slices=" << h264_slices;
+  option_stream << "repeat-headers=1:scenecut=0:force-cfr=1:slices=" << h264_slices;
   if (cfg_.encoder.slice_max_bytes > 0) {
     option_stream << ":slice-max-size=" << cfg_.encoder.slice_max_bytes;
   }
@@ -166,10 +166,10 @@ void Pipeline::init_gstreamer() {
         "bitrate", cfg_.encoder.target_bitrate,
         "speed-preset", speed_preset,
         "tune", 0x00000004, "byte-stream", TRUE,
-        "key-int-max", key_int_max, "bframes", 0,
-        "rc-lookahead", 0, "sync-lookahead", 0,
+        "key-int-max", key_int_max, "bframes", 4,
+        "rc-lookahead", 10, "sync-lookahead", 0,
         "sliced-threads", h264_slices > 1, "ref", 1, "aud", TRUE,
-        "vbv-buf-capacity", 120,
+        "vbv-buf-capacity", 50, "vbv-max-rate", 120,
         "option-string", x264_options.c_str(),
         "pass", 0, nullptr);
   } else {
@@ -177,9 +177,10 @@ void Pipeline::init_gstreamer() {
         "bitrate", cfg_.encoder.target_bitrate,
         "speed-preset", speed_preset,
         "tune", 0x00000004, "byte-stream", TRUE,
-        "key-int-max", key_int_max, "bframes", 0,
-        "rc-lookahead", 0, "sync-lookahead", 0,
+        "key-int-max", key_int_max, "bframes", 4,
+        "rc-lookahead", 10, "sync-lookahead", 0,
         "sliced-threads", h264_slices > 1, "aud", TRUE,
+        "vbv-buf-capacity", 50, "vbv-max-rate", 120,
         "option-string", x264_options.c_str(),
         "pass", 0, nullptr);
   }
@@ -319,7 +320,10 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
   if (cfg_.encoder.center_color_gate) {
     color_mask = cv::Mat::zeros(motion_mask.size(), CV_8UC1);
   }
-  if (!suppress_trail && !cfg_.encoder.center_color_gate) {
+  // Trail: overlay historical motion maxima to reveal projectile paths.
+  // Active regardless of center_color_gate — the trail pixels are the
+  // brightest values across recent motion regions (same approach as 五大湖).
+  if (!suppress_trail) {
     trail_mask = motion_mask.clone();
     cv::bitwise_or(color_mask, motion_mask, color_mask);
   }
