@@ -37,14 +37,14 @@ serial:
   baud_rate: 921600
   flush_interval_ms: 20
   reconnect_interval_ms: 1000
-  max_backlog_bytes: 6000
+  max_backlog_bytes: 3600
   fake: false
   transport_mode: "raw_h264"
 
 bandwidth:
-  limit_kbytes_per_s: 12.0
+  limit_kbytes_per_s: 10.5
   window_s: 2.0
-  max_tx_delay_s: 0.25
+  max_tx_delay_s: 0.20
 
 display:
   enable: true
