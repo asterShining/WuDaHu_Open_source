@@ -61,10 +61,6 @@ Config Config::load(int argc, char** argv) {
         if (n["bg_blur_sigma"]) cfg.encoder.bg_blur_sigma = n["bg_blur_sigma"].as<double>();
         if (n["center_clear_size"]) cfg.encoder.center_clear_size = n["center_clear_size"].as<int>();
         if (n["center_smooth_sigma"]) cfg.encoder.center_smooth_sigma = n["center_smooth_sigma"].as<double>();
-        if (n["center_color_gate"]) cfg.encoder.center_color_gate = n["center_color_gate"].as<bool>();
-        if (n["center_color_min_saturation"]) cfg.encoder.center_color_min_saturation = n["center_color_min_saturation"].as<int>();
-        if (n["center_color_min_value"]) cfg.encoder.center_color_min_value = n["center_color_min_value"].as<int>();
-        if (n["center_color_morph_px"]) cfg.encoder.center_color_morph_px = n["center_color_morph_px"].as<int>();
         if (n["force_monochrome"]) cfg.encoder.force_monochrome = n["force_monochrome"].as<bool>();
       }
 
@@ -122,10 +118,6 @@ Config Config::load(int argc, char** argv) {
     else if (key == "encoder.h264_slices") cfg.encoder.h264_slices = std::stoi(val);
     else if (key == "encoder.slice_max_bytes") cfg.encoder.slice_max_bytes = std::stoi(val);
     else if (key == "encoder.static_simplify") cfg.encoder.static_simplify = (val == "true" || val == "1");
-    else if (key == "encoder.center_color_gate") cfg.encoder.center_color_gate = (val == "true" || val == "1");
-    else if (key == "encoder.center_color_min_saturation") cfg.encoder.center_color_min_saturation = std::stoi(val);
-    else if (key == "encoder.center_color_min_value") cfg.encoder.center_color_min_value = std::stoi(val);
-    else if (key == "encoder.center_color_morph_px") cfg.encoder.center_color_morph_px = std::stoi(val);
     else if (key == "encoder.center_smooth_sigma") cfg.encoder.center_smooth_sigma = std::stod(val);
     else if (key == "encoder.force_monochrome") cfg.encoder.force_monochrome = (val == "true" || val == "1");
     else if (key == "serial.port") cfg.serial.port = val;
@@ -175,9 +167,6 @@ void Config::validate() {
   clamp(encoder.motion_trail_frames, 0, 15, "motion_trail_frames");
   clamp(encoder.motion_erode_px, 0, 20, "motion_erode_px");
   clamp(encoder.motion_dilate_px, 0, 20, "motion_dilate_px");
-  clamp(encoder.center_color_min_saturation, 0, 255, "center_color_min_saturation");
-  clamp(encoder.center_color_min_value, 0, 255, "center_color_min_value");
-  clamp(encoder.center_color_morph_px, 0, 6, "center_color_morph_px");
   if (camera.exposure_time < 1000.0) camera.exposure_time = 1000.0;
   if (camera.gamma < 0.1) camera.gamma = 0.1;
   if (camera.gamma > 4.0) camera.gamma = 4.0;
