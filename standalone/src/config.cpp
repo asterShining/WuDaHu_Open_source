@@ -185,7 +185,7 @@ void Config::validate() {
   };
 
   clamp(encoder.output_fps, 1, 60, "output_fps");
-  clamp(encoder.keyframe_interval, 1, 120, "keyframe_interval");
+  clamp(encoder.keyframe_interval, 1, 600, "keyframe_interval");
   clamp(encoder.h264_slices, 1, 16, "h264_slices");
   clamp(encoder.slice_max_bytes, 0, 1500, "slice_max_bytes");
   clamp(encoder.motion_trail_frames, 0, 15, "motion_trail_frames");

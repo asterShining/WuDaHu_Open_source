@@ -1,0 +1,191 @@
+{
+  "version": "1.0.0",
+  "lastScanned": 1778333676506,
+  "projectRoot": "/home/aster/robomaster/Pacific_doorlock_sniper",
+  "techStack": {
+    "languages": [],
+    "frameworks": [],
+    "packageManager": null,
+    "runtime": null
+  },
+  "build": {
+    "buildCommand": null,
+    "testCommand": null,
+    "lintCommand": null,
+    "devCommand": null,
+    "scripts": {}
+  },
+  "conventions": {
+    "namingStyle": null,
+    "importStyle": null,
+    "testPattern": null,
+    "fileOrganization": null
+  },
+  "structure": {
+    "isMonorepo": false,
+    "workspaces": [],
+    "mainDirectories": [],
+    "gitBranches": {
+      "defaultBranch": "main",
+      "branchingStrategy": null
+    }
+  },
+  "customNotes": [],
+  "directoryMap": {
+    "Galaxy_camera": {
+      "path": "Galaxy_camera",
+      "purpose": null,
+      "fileCount": 3,
+      "lastAccessed": 1778333676503,
+      "keyFiles": [
+        "ReleaseNote.txt",
+        "SetSocketBufferSize.sh",
+        "SetUSBStack.sh"
+      ]
+    },
+    "standalone": {
+      "path": "standalone",
+      "purpose": null,
+      "fileCount": 1,
+      "lastAccessed": 1778333676504,
+      "keyFiles": [
+        "CMakeLists.txt"
+      ]
+    },
+    "Galaxy_camera/bin": {
+      "path": "Galaxy_camera/bin",
+      "purpose": "Executable scripts",
+      "fileCount": 11,
+      "lastAccessed": 1778333676505,
+      "keyFiles": [
+        "GalaxyView",
+        "GxGigeIPConfig",
+        "PluginConfig.ini"
+      ]
+    },
+    "Galaxy_camera/config": {
+      "path": "Galaxy_camera/config",
+      "purpose": "Configuration files",
+      "fileCount": 3,
+      "lastAccessed": 1778333676505,
+      "keyFiles": [
+        "99-galaxy-u3v.rules",
+        "galaxy-limits.conf",
+        "log4cplus.properties"
+      ]
+    },
+    "Galaxy_camera/lib": {
+      "path": "Galaxy_camera/lib",
+      "purpose": "Library code",
+      "fileCount": 0,
+      "lastAccessed": 1778333676505,
+      "keyFiles": []
+    },
+    "standalone/build": {
+      "path": "standalone/build",
+      "purpose": "Build output",
+      "fileCount": 5,
+      "lastAccessed": 1778333676505,
+      "keyFiles": [
+        "CMakeCache.txt",
+        "Makefile",
+        "cmake_install.cmake"
+      ]
+    },
+    "standalone/config": {
+      "path": "standalone/config",
+      "purpose": "Configuration files",
+      "fileCount": 1,
+      "lastAccessed": 1778333676505,
+      "keyFiles": [
+        "sniper.yaml"
+      ]
+    },
+    "standalone/src": {
+      "path": "standalone/src",
+      "purpose": "Source code",
+      "fileCount": 17,
+      "lastAccessed": 1778333676505,
+      "keyFiles": [
+        "camera.cpp",
+        "camera.hpp",
+        "config.cpp"
+      ]
+    }
+  },
+  "hotPaths": [
+    {
+      "path": "README.md",
+      "accessCount": 2,
+      "lastAccessed": 1778334139227,
+      "type": "file"
+    },
+    {
+      "path": "standalone/CMakeLists.txt",
+      "accessCount": 1,
+      "lastAccessed": 1778333810372,
+      "type": "file"
+    },
+    {
+      "path": "standalone/config/sniper.yaml",
+      "accessCount": 1,
+      "lastAccessed": 1778333820572,
+      "type": "file"
+    },
+    {
+      "path": "Galaxy_camera/config/99-galaxy-u3v.rules",
+      "accessCount": 1,
+      "lastAccessed": 1778333831270,
+      "type": "file"
+    },
+    {
+      "path": "Galaxy_camera/SetUSBStack.sh",
+      "accessCount": 1,
+      "lastAccessed": 1778333831281,
+      "type": "file"
+    },
+    {
+      "path": "standalone/src/config.hpp",
+      "accessCount": 1,
+      "lastAccessed": 1778333831331,
+      "type": "file"
+    },
+    {
+      "path": "standalone/src/main.cpp",
+      "accessCount": 1,
+      "lastAccessed": 1778333831384,
+      "type": "file"
+    },
+    {
+      "path": "standalone/decoder/common.py",
+      "accessCount": 1,
+      "lastAccessed": 1778333852325,
+      "type": "file"
+    },
+    {
+      "path": "standalone/decoder/serial_decoder.py",
+      "accessCount": 1,
+      "lastAccessed": 1778333852370,
+      "type": "file"
+    },
+    {
+      "path": "standalone/src/config.cpp",
+      "accessCount": 1,
+      "lastAccessed": 1778333860877,
+      "type": "file"
+    },
+    {
+      "path": "standalone/src/serial.cpp",
+      "accessCount": 1,
+      "lastAccessed": 1778333860880,
+      "type": "file"
+    },
+    {
+      "path": "launch_sniper.sh",
+      "accessCount": 1,
+      "lastAccessed": 1778334425625,
+      "type": "file"
+    }
+  ],
+  "userDirectives": []
+}
