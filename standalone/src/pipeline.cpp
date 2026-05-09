@@ -7,6 +7,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstring>
+#include <sstream>
 #include <thread>
 
 static int64_t now_ns() {
@@ -115,10 +116,13 @@ void Pipeline::init_gstreamer() {
 
   // x264 configuration
   // Keep the "low bitrate" lane slightly wider in the real hardware path so that
-  // grayscale 88-96kbps presets still get the more recovery-friendly encoder knobs.
-  const bool low_bitrate = (cfg_.encoder.target_bitrate <= 96);
-  // Use a short GOP so that the client can recover quickly after any dropped 0x0310 blocks.
-  const int key_int_max = std::max(1, (cfg_.encoder.output_fps + 1) / 2);
+  // 88-100kbps presets still get the more recovery-friendly encoder knobs.
+  const bool low_bitrate = (cfg_.encoder.target_bitrate <= 104);
+  // Use independent frames for the fragile low-rate link when requested; this
+  // costs quality, but damaged chunks stop at the current frame instead of
+  // poisoning the center view for multiple frames.
+  const int key_int_max = cfg_.encoder.intra_only ? 1 : std::max(1, cfg_.encoder.keyframe_interval);
+  const int h264_slices = std::clamp(cfg_.encoder.h264_slices, 1, 16);
   const int default_speed = low_bitrate ? 9 : 3;
   int speed_preset = default_speed;
 
@@ -143,26 +147,41 @@ void Pipeline::init_gstreamer() {
     }
   }
 
+  std::ostringstream option_stream;
+  option_stream << "repeat-headers=1:scenecut=0:force-cfr=1:slices=" << h264_slices;
+  if (cfg_.encoder.slice_max_bytes > 0) {
+    option_stream << ":slice-max-size=" << cfg_.encoder.slice_max_bytes;
+  }
+  if (cfg_.encoder.intra_only) {
+    option_stream << ":keyint=1:min-keyint=1";
+  }
+  // AQ mode=2 (auto-variance): steer bits to complex center region,
+  // away from flat grayscale background — critical at 88kbps.
+  // Trellis=2: full-frame RD-optimized quantization, reduces blocking artifacts.
+  option_stream << ":aq-mode=2:aq-strength=1.2:trellis=2";
+  const std::string x264_options = option_stream.str();
+
   if (low_bitrate) {
     g_object_set(G_OBJECT(encoder),
         "bitrate", cfg_.encoder.target_bitrate,
         "speed-preset", speed_preset,
         "tune", 0x00000004, "byte-stream", TRUE,
-        "key-int-max", key_int_max, "bframes", 0,
-        "rc-lookahead", 0, "sync-lookahead", 0,
-        "sliced-threads", TRUE, "ref", 1, "aud", TRUE,
-        "vbv-buf-capacity", 150,
-        "option-string", "repeat-headers=1:scenecut=0:force-cfr=1",
+        "key-int-max", key_int_max, "bframes", 4,
+        "rc-lookahead", 10, "sync-lookahead", 20,
+        "sliced-threads", h264_slices > 1, "ref", 1, "aud", TRUE,
+        "vbv-buf-capacity", 50, "vbv-max-rate", 120,
+        "option-string", x264_options.c_str(),
         "pass", 0, nullptr);
   } else {
     g_object_set(G_OBJECT(encoder),
         "bitrate", cfg_.encoder.target_bitrate,
         "speed-preset", speed_preset,
         "tune", 0x00000004, "byte-stream", TRUE,
-        "key-int-max", key_int_max, "bframes", 0,
-        "rc-lookahead", 0, "sync-lookahead", 0,
-        "sliced-threads", TRUE, "aud", TRUE,
-        "option-string", "repeat-headers=1:scenecut=0:ref=1:force-cfr=1",
+        "key-int-max", key_int_max, "bframes", 4,
+        "rc-lookahead", 10, "sync-lookahead", 20,
+        "sliced-threads", h264_slices > 1, "aud", TRUE,
+        "vbv-buf-capacity", 50, "vbv-max-rate", 120,
+        "option-string", x264_options.c_str(),
         "pass", 0, nullptr);
   }
 
@@ -197,7 +216,9 @@ void Pipeline::init_gstreamer() {
   }
 
   bus_ = gst_element_get_bus(pipeline_);
-  LOG_INFO("GStreamer encoder ready (%s mode)", low_bitrate ? "low-bitrate" : "low-latency");
+  LOG_INFO("GStreamer encoder ready (%s mode, keyint=%d, slices=%d, slice_max=%d, options=%s)",
+           low_bitrate ? "low-bitrate" : "low-latency", key_int_max, h264_slices,
+           cfg_.encoder.slice_max_bytes, x264_options.c_str());
 }
 
 void Pipeline::shutdown_gstreamer() {
@@ -239,7 +260,6 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
   cv::cvtColor(working, gray, cv::COLOR_BGR2GRAY);
   if (background_gray_f32_.empty()) {
     gray.convertTo(background_gray_f32_, CV_32F);
-    return working;
   }
 
   cv::Mat bg_u8;
@@ -282,10 +302,8 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
 
   cv::Mat static_base = working.clone();
   if (!cfg_.encoder.force_monochrome) {
-    // Keep the whole static frame in grayscale first, then restore color only for
-    // the center-region motion mask. This matches the paper's "static background
-    // desaturated, dynamic cues colored" intent, while avoiding the current issue
-    // where any moving block anywhere in the frame turns into a noisy full-color patch.
+    // Match the deployment note: gray/blur static background while keeping the
+    // sight-center region and compact motion cues in color.
     cv::Mat gray_bg;
     cv::cvtColor(static_base, gray_bg, cv::COLOR_BGR2GRAY);
     cv::cvtColor(gray_bg, static_base, cv::COLOR_GRAY2BGR);
@@ -297,9 +315,126 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
                    std::max(0.0, cfg_.encoder.bg_blur_sigma));
 
   cv::Mat focused = blurred.clone();
-  cv::Mat center_motion_mask;
-  cv::bitwise_and(motion_mask, center_mask, center_motion_mask);
-  working.copyTo(focused, center_motion_mask);
+  cv::Mat color_mask = center_mask.clone();
+  cv::Mat trail_mask = cv::Mat::zeros(motion_mask.size(), CV_8UC1);
+  if (cfg_.encoder.center_color_gate) {
+    color_mask = cv::Mat::zeros(motion_mask.size(), CV_8UC1);
+  }
+  // Trail: overlay historical motion maxima to reveal projectile paths.
+  // Active regardless of center_color_gate — the trail pixels are the
+  // brightest values across recent motion regions (same approach as 五大湖).
+  if (!suppress_trail) {
+    trail_mask = motion_mask.clone();
+    cv::bitwise_or(color_mask, motion_mask, color_mask);
+  }
+  working.copyTo(focused, color_mask);
+  // Motion-adaptive center smoothing: increase blur during high camera motion
+  // to reduce spatial complexity that the encoder struggles with at low bitrates.
+  double effective_center_smooth_sigma = cfg_.encoder.center_smooth_sigma;
+  if (cfg_.encoder.motion_adaptive_smooth_enable &&
+      motion_ratio >= cfg_.encoder.motion_adaptive_ratio_threshold) {
+    double adapt_factor = std::min(1.0,
+        (motion_ratio - cfg_.encoder.motion_adaptive_ratio_threshold) /
+        (1.0 - cfg_.encoder.motion_adaptive_ratio_threshold));
+    effective_center_smooth_sigma = cfg_.encoder.center_smooth_sigma +
+        (cfg_.encoder.motion_adaptive_smooth_sigma - cfg_.encoder.center_smooth_sigma) * adapt_factor;
+    effective_center_smooth_sigma = std::max(0.01, effective_center_smooth_sigma);
+  }
+
+  const bool has_center_mask = cv::countNonZero(center_mask) > 0;
+  if (has_center_mask) {
+    if (cfg_.encoder.center_color_gate) {
+      cv::Mat center_base = static_base;
+      cv::Mat center_smoothed;
+      if (effective_center_smooth_sigma > 0.01) {
+        cv::GaussianBlur(static_base, center_smoothed, cv::Size(),
+                         effective_center_smooth_sigma,
+                         effective_center_smooth_sigma);
+        center_base = center_smoothed;
+      }
+      center_base.copyTo(focused, center_mask);
+
+      if (!cfg_.encoder.force_monochrome) {
+        cv::Mat hsv;
+        cv::cvtColor(working, hsv, cv::COLOR_BGR2HSV);
+
+        const int min_v = std::clamp(cfg_.encoder.center_color_min_value, 0, 255);
+        const int red_min_s = std::clamp(cfg_.encoder.center_color_red_min_saturation, 0, 255);
+        const int grn_min_s = std::clamp(cfg_.encoder.center_color_green_min_saturation, 0, 255);
+        const int blu_min_s = std::clamp(cfg_.encoder.center_color_blue_min_saturation, 0, 255);
+        cv::Mat red_low;
+        cv::Mat red_high;
+        cv::Mat green;
+        cv::Mat blue;
+        cv::Mat red;
+        cv::Mat center_rgb_mask;
+
+        cv::inRange(hsv, cv::Scalar(0, red_min_s, min_v), cv::Scalar(10, 255, 255), red_low);
+        cv::inRange(hsv, cv::Scalar(170, red_min_s, min_v), cv::Scalar(180, 255, 255), red_high);
+        cv::inRange(hsv, cv::Scalar(35, grn_min_s, min_v), cv::Scalar(90, 255, 255), green);
+        cv::inRange(hsv, cv::Scalar(95, blu_min_s, min_v), cv::Scalar(135, 255, 255), blue);
+        cv::bitwise_or(red_low, red_high, red);
+        cv::bitwise_or(red, green, center_rgb_mask);
+        cv::bitwise_or(center_rgb_mask, blue, center_rgb_mask);
+        cv::bitwise_and(center_rgb_mask, center_mask, center_rgb_mask);
+
+        // Temporal color mask filtering: require consensus across consecutive
+        // frames to suppress HSV-detection flicker that wastes H.264 bitrate.
+        const int tw = std::max(1, cfg_.encoder.center_color_temporal_window);
+        const int pf = std::max(0, cfg_.encoder.center_color_persist_frames);
+        const size_t max_history = static_cast<size_t>(std::max(tw, pf) + 1);
+
+        raw_color_mask_history_.push_back(center_rgb_mask.clone());
+        while (raw_color_mask_history_.size() > max_history)
+          raw_color_mask_history_.pop_front();
+
+        cv::Mat filtered_color_mask;
+        if (tw <= 1 && pf <= 0) {
+          filtered_color_mask = center_rgb_mask;
+        } else {
+          size_t hist_size = raw_color_mask_history_.size();
+          if (hist_size >= static_cast<size_t>(tw)) {
+            size_t start = hist_size - static_cast<size_t>(tw);
+            cv::Mat consensus;
+            raw_color_mask_history_[start].copyTo(consensus);
+            for (size_t i = start + 1; i < hist_size; i++)
+              cv::bitwise_and(consensus, raw_color_mask_history_[i], consensus);
+            filtered_color_mask = consensus;
+
+            if (pf > 0 && !active_color_mask_.empty()) {
+              cv::Mat recent_any = cv::Mat::zeros(center_rgb_mask.size(), CV_8UC1);
+              size_t pf_start = (hist_size > static_cast<size_t>(pf)) ? (hist_size - static_cast<size_t>(pf)) : 0;
+              for (size_t i = pf_start; i < hist_size; i++)
+                cv::bitwise_or(recent_any, raw_color_mask_history_[i], recent_any);
+              cv::Mat persisted;
+              cv::bitwise_and(active_color_mask_, recent_any, persisted);
+              cv::bitwise_or(filtered_color_mask, persisted, filtered_color_mask);
+            }
+          } else {
+            filtered_color_mask = center_rgb_mask;
+          }
+        }
+        active_color_mask_ = filtered_color_mask;
+
+        const int morph_px = std::clamp(cfg_.encoder.center_color_morph_px, 0, 6);
+        if (morph_px > 0 && cv::countNonZero(filtered_color_mask) > 0) {
+          int k = 2 * morph_px + 1;
+          cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(k, k));
+          cv::morphologyEx(filtered_color_mask, filtered_color_mask, cv::MORPH_CLOSE, kernel);
+          cv::bitwise_and(filtered_color_mask, center_mask, filtered_color_mask);
+        }
+        working.copyTo(focused, filtered_color_mask);
+      }
+    } else if (cfg_.encoder.center_smooth_sigma > 0.01) {
+      // Keep the sight-center visually stable: a light denoise pass costs less bitrate
+      // than sharp sensor noise, so H.264 is less likely to produce obvious center blocks.
+      cv::Mat center_smoothed;
+      cv::GaussianBlur(working, center_smoothed, cv::Size(),
+                       cfg_.encoder.center_smooth_sigma,
+                       cfg_.encoder.center_smooth_sigma);
+      center_smoothed.copyTo(focused, center_mask);
+    }
+  }
   if (static_out) focused.copyTo(*static_out);
 
   // Motion trail
@@ -312,12 +447,9 @@ cv::Mat Pipeline::preprocess_image(const cv::Mat& input, cv::Mat* roi_out, cv::M
 
     size_t hist_size = motion_mask_history_.size();
     if (!suppress_trail && hist_size > 1 && hist_size == trail_frame_history_.size()) {
-      cv::Mat trail_mask = center_motion_mask.clone();
       cv::Mat trail_img = working.clone();
       for (size_t i = 0; i < hist_size - 1; ++i) {
-        cv::Mat historical_center_motion;
-        cv::bitwise_and(motion_mask_history_[i], center_mask, historical_center_motion);
-        cv::bitwise_or(trail_mask, historical_center_motion, trail_mask);
+        cv::bitwise_or(trail_mask, motion_mask_history_[i], trail_mask);
         cv::max(trail_img, trail_frame_history_[i], trail_img);
       }
       trail_img.copyTo(focused, trail_mask);
@@ -368,6 +500,9 @@ void Pipeline::pull_and_transmit() {
     if (buffer) {
       GstMapInfo map;
       if (gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+        // h264parse is configured for alignment=au, so each appsink sample is
+        // already one access unit. Re-splitting by NAL holds the final slice
+        // until the next frame and adds visible custom-source latency.
         stream_buf_.append(map.data, map.size);
         gst_buffer_unmap(buffer, &map);
       }
